@@ -191,17 +191,21 @@ export function SessionFocus({
                     {toggle('session', 'Session details')}
                 </div>
 
-                {!online && (
-                    <div role="status" className="banner muted">
-                        <span>
-                            <strong className="font-semibold text-ink">{session.machine} is offline</strong> · last seen {timeAgo(lastSeen)}. These
-                            are the last lines it reported. Approvals work again once Termlab reconnects.
-                        </span>
-                    </div>
-                )}
-
                 <div className="flex min-h-0 flex-1 flex-col bg-term">
-                    <LiveTerminal sessionId={session.id} preview={session.preview} interactive={online} canResize={canResize} />
+                    {online ? (
+                        <LiveTerminal sessionId={session.id} preview={session.preview} interactive canResize={canResize} />
+                    ) : (
+                        // No terminal while the computer can't be reached: it opens again when it reconnects.
+                        <div role="status" className="grid flex-1 place-items-center p-6 text-center">
+                            <div className="flex max-w-[360px] flex-col items-center gap-2">
+                                <span aria-hidden="true" className="dot" style={{ background: '#8B929C' }} />
+                                <strong className="font-semibold text-ink">{session.machine} is offline</strong>
+                                <span className="text-[13px] leading-relaxed text-dim">
+                                    Last seen {timeAgo(lastSeen)}. It may be asleep or off. The terminal opens again as soon as Termlab reconnects.
+                                </span>
+                            </div>
+                        </div>
+                    )}
                 </div>
 
                 {approval && (

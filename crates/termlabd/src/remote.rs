@@ -46,7 +46,12 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 const CONFIG_FILE: &str = "remote.json";
 /// The server protocol this bridge speaks (docs/server-protocol.md).
 const PROTOCOL: u32 = 2;
-const PING: Duration = Duration::from_secs(25);
+const PING: Duration = Duration::from_secs(20);
+/// Nothing from the server for this long (not even a pong): the connection is dead, even if
+/// the socket hasn't noticed (a sleep, a network change). Drop it and reconnect.
+const DEAD_AFTER: Duration = Duration::from_secs(50);
+/// How often the keep-awake switch and the pairing are checked.
+const AWAKE_TICK: Duration = Duration::from_secs(5);
 /// A session that changes often is reported at most this often.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 const FLUSH_TICK: Duration = Duration::from_millis(150);
@@ -169,6 +174,36 @@ impl Bridge {
             let this = self.clone();
             inner.task = Some(tokio::spawn(async move { this.run(cfg).await }));
         }
+    }
+
+    /// While paired, keeps the computer from sleeping when idle (unless switched off in
+    /// Settings): asleep, it would drop off the server.
+    pub fn keep_awake(self: &Arc<Self>) {
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut held: Option<crate::awake::Awake> = None;
+            let mut failed = false;
+            let mut tick = tokio::time::interval(AWAKE_TICK);
+            loop {
+                tick.tick().await;
+                let paired = this.inner.lock().expect("remote lock").paired.is_some();
+                let want = paired && termlab_core::remote::load_settings(&this.data_dir).keep_awake;
+                if want && held.is_none() && !failed {
+                    held = crate::awake::Awake::hold();
+                    failed = held.is_none();
+                    if failed {
+                        tracing::warn!("remote: couldn't keep this computer awake");
+                    } else {
+                        tracing::info!("remote: keeping this computer awake");
+                    }
+                } else if !want {
+                    failed = false;
+                    if held.take().is_some() {
+                        tracing::info!("remote: no longer keeping this computer awake");
+                    }
+                }
+            }
+        });
     }
 
     fn set_state(&self, state: RemoteState, error: Option<String>) {
@@ -300,9 +335,11 @@ impl Bridge {
         let mut notes_tick = tokio::time::interval(NOTES_TICK);
         notes_tick.reset();
 
+        let mut heard = Instant::now();
         let result = loop {
             tokio::select! {
                 msg = stream.next() => {
+                    heard = Instant::now();
                     let text = match msg {
                         Some(Ok(Message::Text(t))) => t.to_string(),
                         Some(Ok(Message::Ping(p))) => { let _ = sink.send(Message::Pong(p)).await; continue }
@@ -412,6 +449,9 @@ impl Bridge {
                     }
                 }
                 _ = ping.tick() => {
+                    if heard.elapsed() > DEAD_AFTER {
+                        break Err(Fail::Other("The server stopped answering.".into()));
+                    }
                     if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
                         break Err(Fail::Other("Connection lost.".into()));
                     }

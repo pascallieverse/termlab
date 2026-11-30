@@ -939,6 +939,9 @@
         color: inherit;
         cursor: pointer;
     }
+    .tile-title:disabled {
+        cursor: default;
+    }
     .tile-title h3 {
         margin: 0;
         font-size: 14px;

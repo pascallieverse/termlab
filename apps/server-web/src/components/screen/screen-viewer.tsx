@@ -7,6 +7,7 @@ import { inputClass } from '@/layouts/AuthLayout';
 import { Icon } from '@/layouts/nav';
 import { useLive } from '@/live/LiveProvider';
 import { ApiError, api, errorMessage } from '@/lib/api';
+import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { codeForChar, defaultSwap, isMacTarget, mapCode, modifiers, shortcuts } from './keys';
 import { ScreenClient, webCodecsAvailable, type CursorShape, type Quality, type RemoteCursor, type ScreenHello, type ScreenState, type ScreenStats } from './screen-client';
@@ -183,6 +184,8 @@ export function ScreenViewer({ machineId }: { machineId: number }) {
     const navigate = useNavigate();
     const toast = useToast();
     const machine = live.machines.find((m) => m.id === machineId);
+    // Nothing to show while it can't be reached; it starts by itself once it's back.
+    const offline = machine !== undefined && !machine.online;
     const [phase, setPhase] = useState<Phase>({ kind: 'starting' });
     const [code, setCode] = useState('');
     const [busy, setBusy] = useState(false);
@@ -216,8 +219,10 @@ export function ScreenViewer({ machineId }: { machineId: number }) {
     );
 
     useEffect(() => {
-        void begin();
-    }, [begin]);
+        if (!offline) {
+            void begin();
+        }
+    }, [begin, offline]);
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
@@ -236,7 +241,22 @@ export function ScreenViewer({ machineId }: { machineId: number }) {
             aria-modal="true"
             aria-label={`Screen of ${name}`}
         >
-            {phase.kind === 'session' ? (
+            {offline ? (
+                <>
+                    <Bar name={name} onClose={close} />
+                    <div className="grid flex-1 place-items-center p-4">
+                        <Card>
+                            <p role="status" className="m-0 mb-1 font-semibold text-ink">
+                                {name} is offline
+                            </p>
+                            <p className="m-0 mb-4 text-ink-soft">Last seen {timeAgo(machine?.last_seen_at)}. It may be asleep or off. The screen opens as soon as Termlab reconnects.</p>
+                            <Button variant="outline" onClick={close}>
+                                Close
+                            </Button>
+                        </Card>
+                    </div>
+                </>
+            ) : phase.kind === 'session' ? (
                 <Session key={phase.sid} sid={phase.sid} name={name} onClose={close} onRestart={() => void begin()} toast={toast} keyboardUp={keyboard !== null} />
             ) : (
                 <>

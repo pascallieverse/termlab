@@ -21,9 +21,15 @@ use crate::hub::Outgoing;
 use crate::util::{ApiError, ApiResult, clip, now, sha256_hex, token, unix_now};
 use crate::{AppRef, api, notify, sessions};
 
-const PING: Duration = Duration::from_secs(25);
+const PING: Duration = Duration::from_secs(20);
+/// Nothing received for this long (not even a pong to our pings): the peer is gone. A
+/// computer that falls asleep doesn't close its connection, and the socket here can take
+/// a quarter of an hour to notice, all the while showing it online.
+const DEAD_AFTER: Duration = Duration::from_secs(50);
 /// A machine that stays disconnected this long counts as offline (webhook).
 const OFFLINE_AFTER: Duration = Duration::from_secs(90);
+/// Connected this long, a machine counts as back: its next outage is reported again.
+const STABLE_AFTER: Duration = Duration::from_secs(5 * 60);
 const MAX_MESSAGE: usize = 1 << 20;
 /// Terminal bytes per output message (base64), generously above what termlabd sends.
 const MAX_OUTPUT_B64: usize = 256 * 1024;
@@ -197,14 +203,23 @@ async fn machine_socket(app: AppRef, machine: i64, socket: WebSocket) {
     let mut ping = tokio::time::interval(PING);
     ping.reset();
     let mut last_seen = Instant::now();
+    let mut heard = Instant::now();
+    let stable = tokio::time::sleep(STABLE_AFTER);
+    tokio::pin!(stable);
+    let mut stable_done = false;
     loop {
         tokio::select! {
+            () = &mut stable, if !stable_done => {
+                stable_done = true;
+                app.hub.machine_stable(machine);
+            }
             out = rx.recv() => match out {
                 Some(Outgoing::Text(t)) => { if sink.send(Message::Text(t.into())).await.is_err() { break } }
                 Some(Outgoing::Close) | None => { let _ = sink.send(Message::Close(None)).await; break }
             },
             msg = stream.next() => match msg {
                 Some(Ok(Message::Text(t))) => {
+                    heard = Instant::now();
                     handle_machine(&app, machine, t.as_str());
                     if last_seen.elapsed() > Duration::from_secs(30) {
                         last_seen = Instant::now();
@@ -212,9 +227,15 @@ async fn machine_socket(app: AppRef, machine: i64, socket: WebSocket) {
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
-            _ = ping.tick() => { if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break } }
+            _ = ping.tick() => {
+                if heard.elapsed() > DEAD_AFTER {
+                    tracing::info!(machine, "machine stopped answering");
+                    break;
+                }
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break }
+            }
         }
     }
 
@@ -226,6 +247,9 @@ async fn machine_socket(app: AppRef, machine: i64, socket: WebSocket) {
             tokio::time::sleep(OFFLINE_AFTER).await;
             if app.hub.machine_generation(machine) != generation {
                 return; // It came back.
+            }
+            if !app.hub.report_offline(machine) {
+                return; // Still the same outage (a sleeping computer's maintenance wakes).
             }
             let row: Option<(String, Option<String>)> = app
                 .db
@@ -427,6 +451,7 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let mut ping = tokio::time::interval(PING);
     ping.reset();
+    let mut heard = Instant::now();
     loop {
         tokio::select! {
             out = rx.recv() => match out {
@@ -435,6 +460,7 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
             },
             msg = stream.next() => match msg {
                 Some(Ok(Message::Text(t))) => {
+                    heard = Instant::now();
                     let Ok(m) = serde_json::from_str::<BrowserMsg>(t.as_str()) else { continue };
                     let Some(id) = m.id else { continue };
                     match m.kind.as_str() {
@@ -462,9 +488,12 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
-            _ = ping.tick() => { if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break } }
+            _ = ping.tick() => {
+                if heard.elapsed() > DEAD_AFTER { break }
+                if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break }
+            }
         }
     }
     app.hub.browser_disconnected(conn);

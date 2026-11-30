@@ -7,6 +7,7 @@
 //! `Shutdown` request, or after ten idle minutes with no sessions and no app connected.
 //! While the computer is paired for remote access it stays up, so phones can reach it.
 
+mod awake;
 mod remote;
 
 use std::path::PathBuf;
@@ -103,6 +104,7 @@ async fn run(dirs: DataDirs) -> anyhow::Result<()> {
     let remote: Arc<dyn RemoteControl> = Arc::new(remote::RemoteHandle(bridge.clone()));
     let _ = server.remote.set(remote.clone());
     bridge.start();
+    bridge.keep_awake();
     tracing::info!(pid = std::process::id(), socket = %socket.display(), "termlabd started");
     {
         let server = server.clone();

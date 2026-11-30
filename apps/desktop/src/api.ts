@@ -270,6 +270,11 @@ export interface RemoteStatus {
   defaultMachineName: string;
 }
 
+export type RemoteSettings = {
+  /** While linked, the computer doesn't fall asleep when idle. */
+  keepAwake: boolean;
+};
+
 export type ScreenStatus = {
   supported: boolean;
   os: "macos" | "windows" | "linux" | string;
@@ -308,6 +313,9 @@ export const api = {
   /** Replaces one session's labels. */
   setSessionLabels: (session: string, labels: number[]) =>
     invoke<LabelBook>("set_session_labels", { session, labels }),
+  /** Settings › Remote access: keep this computer awake while it's linked. */
+  remoteSettings: () => invoke<RemoteSettings>("remote_settings"),
+  remoteSettingsSet: (keepAwake: boolean) => invoke<RemoteSettings>("remote_settings_set", { keepAwake }),
   /** Remote screen sharing: the switch, macOS permissions and the session running now. */
   screenStatus: () => invoke<ScreenStatus>("screen_status"),
   screenSet: (enabled: boolean, confirm: boolean) => invoke<ScreenStatus>("screen_set", { enabled, confirm }),

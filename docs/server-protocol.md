@@ -391,6 +391,13 @@ Server → machine:
   `termlab-screen` for a screen session (if sharing is on), or answer `screen.refused`.
 - `{ "type": "bye", "reason": "…" }`: the token was revoked; forget it.
 
-A machine is online while its websocket is open (pings every 25 s). If it stays
-disconnected for 90 s, `machine.offline` fires. A closed connection answered with 401 means
-the token was revoked: the machine unpairs itself.
+A machine is online while its websocket is open. Both sides ping every 20 s, and each drops
+the connection when it has heard nothing (no message, not even a pong) for 50 s: a computer
+that falls asleep doesn't close its socket. If it stays disconnected for 90 s,
+`machine.offline` fires, once per outage: it fires again only after the machine has stayed
+connected for 5 minutes (a sleeping computer reconnects for a minute at each maintenance
+wake). A closed connection answered with 401 means the token was revoked: the machine
+unpairs itself.
+
+While it's paired, Termlab 0.2.20+ keeps the computer from falling asleep when idle (Settings
+› Remote access › Keep this computer awake, on by default; a Mac only while on AC power).

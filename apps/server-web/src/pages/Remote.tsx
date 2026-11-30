@@ -184,12 +184,20 @@ function ScreenChip({ machines, machineId }: Pick<Shared, 'machines' | 'machineI
     }
     const active = (m.screen?.active ?? 0) > 0;
 
+    if (!m.online) {
+        return (
+            <span className="hchip cursor-not-allowed opacity-50" aria-disabled="true" title={`${m.name} is offline`}>
+                <Icon name="screen" size={14} />
+                Screen
+            </span>
+        );
+    }
+
     return (
         <Link
             to={`/screen/${m.id}`}
-            className={cn('hchip no-underline hover:border-outline-strong', !m.online && 'pointer-events-none opacity-50')}
-            aria-disabled={!m.online || undefined}
-            title={m.online ? `See and control ${m.name}’s screen` : `${m.name} is offline`}
+            className="hchip no-underline hover:border-outline-strong"
+            title={`See and control ${m.name}’s screen`}
         >
             <Icon name="screen" size={14} />
             Screen
@@ -625,7 +633,7 @@ function Tile({
         <article className="tile" style={{ borderColor: hot ? STATUS[s.status].color + '88' : undefined }}>
             <div className="tile-head">
                 <Monogram agent={s.agent} size={32} />
-                <button type="button" className="tile-title" onClick={() => open(s)}>
+                <button type="button" className="tile-title" disabled={!online} onClick={() => open(s)}>
                     <h3 title={s.title}>{s.title}</h3>
                     <span className="truncate text-xs text-dim">
                         {agentName(s.agent)}
@@ -655,7 +663,7 @@ function Tile({
                         </Button>
                     )
                 )}
-                <Button variant="default" size="sm" onClick={() => open(s)}>
+                <Button variant="default" size="sm" disabled={!online} title={online ? undefined : `${s.machine} is offline`} onClick={() => open(s)}>
                     Open
                 </Button>
             </div>
@@ -715,8 +723,8 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
                             {s.approval && (
                                 <ApprovalActions layout="stack" pending={online(s) ? live.pending[s.id] : `${s.machine} is offline`} onAnswer={(c) => live.answer(s, c)} />
                             )}
-                            <Button variant="ghost" onClick={() => open(s)}>
-                                Open terminal
+                            <Button variant="ghost" disabled={!online(s)} onClick={() => open(s)}>
+                                {online(s) ? 'Open terminal' : `${s.machine} is offline`}
                             </Button>
                         </article>
                     ))}

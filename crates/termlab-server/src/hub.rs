@@ -38,6 +38,9 @@ struct Inner {
     watchers: HashMap<String, (i64, HashSet<u64>)>,
     /// Bumped on each (dis)connect, so a delayed "offline" check can tell if it's stale.
     machine_generation: HashMap<i64, u64>,
+    /// Machines whose going offline was already reported, until they're back for good: a
+    /// computer that sleeps comes online for a minute at each maintenance wake.
+    offline_reported: HashSet<i64>,
 }
 
 #[derive(Default)]
@@ -125,6 +128,16 @@ impl Hub {
             .get(&machine)
             .copied()
             .unwrap_or(0)
+    }
+
+    /// True the first time a machine's outage is reported; false until [`Hub::machine_stable`].
+    pub fn report_offline(&self, machine: i64) -> bool {
+        self.lock().offline_reported.insert(machine)
+    }
+
+    /// The machine stayed connected long enough to count as back.
+    pub fn machine_stable(&self, machine: i64) {
+        self.lock().offline_reported.remove(&machine);
     }
 
     pub fn machine_online(&self, machine: i64) -> bool {
@@ -388,5 +401,15 @@ mod tests {
         assert!(hub.machine_online(7));
         assert!(hub.machine_disconnected(7, 2).is_some());
         assert!(!hub.machine_online(7));
+    }
+
+    #[test]
+    fn an_outage_is_reported_once_until_the_machine_is_back_for_good() {
+        let hub = Hub::default();
+        assert!(hub.report_offline(7));
+        // Brief reconnects (maintenance wakes) don't re-arm it.
+        assert!(!hub.report_offline(7));
+        hub.machine_stable(7);
+        assert!(hub.report_offline(7));
     }
 }

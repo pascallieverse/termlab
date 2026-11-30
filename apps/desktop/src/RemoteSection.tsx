@@ -4,7 +4,7 @@
 // shows and changes it.
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, type RemoteStatus, type ScreenStatus } from "./api";
+import { api, type RemoteSettings, type RemoteStatus, type ScreenStatus } from "./api";
 
 /** How to run a Termlab server. */
 export const SELF_HOSTING_GUIDE = "https://github.com/pascallieverse/termlab/blob/main/docs/self-hosting.md";
@@ -212,6 +212,7 @@ function Linked({
         </Row>
         <Row title="Server" desc={`${status.accountName ?? "Termlab server"} · ${server}`} />
         <Row title="This computer" desc={status.machineName ?? "—"} />
+        <KeepAwake />
       </Group>
       <ScreenSharing Group={Group} Row={Row} />
       <Group title="Unlink" note="The computer disappears from your server's Machines list. Sessions here keep running.">
@@ -240,6 +241,52 @@ function Linked({
           </p>
         )}
       </Group>
+    </>
+  );
+}
+
+/**
+ * A computer that falls asleep drops off the server and only shows up for a minute at each
+ * maintenance wake, so by default the background service keeps it awake while it's linked.
+ */
+function KeepAwake() {
+  const [s, setS] = useState<RemoteSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.remoteSettings().then(setS, (e) => setError(String(e)));
+  }, []);
+
+  if (!s) return null;
+
+  const mac = navigator.userAgent.includes("Mac");
+  async function set(keepAwake: boolean) {
+    setError(null);
+    try {
+      setS(await api.remoteSettingsSet(keepAwake));
+    } catch (err) {
+      setError(String(err));
+    }
+  }
+
+  return (
+    <>
+      <label className="settings-row clickable">
+        <span className="settings-row-text">
+          <span className="settings-row-title">Keep this computer awake</span>
+          <span className="muted small">
+            {mac
+              ? "Asleep, it can't be reached. The display can still turn off and the screen can still lock. A MacBook on battery sleeps as usual."
+              : "Asleep, it can't be reached. The display can still turn off and the screen can still lock."}
+          </span>
+        </span>
+        <input type="checkbox" role="switch" className="switch" checked={s.keepAwake} onChange={(e) => void set(e.target.checked)} />
+      </label>
+      {error && (
+        <p className="error-text small" role="alert" style={{ margin: "0 14px 12px" }}>
+          {error}
+        </p>
+      )}
     </>
   );
 }

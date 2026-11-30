@@ -6,6 +6,7 @@ mod daemon;
 mod labels;
 mod project_env;
 mod project_notes;
+mod remote_settings;
 mod screen;
 mod station;
 mod updates;
@@ -58,6 +59,8 @@ pub fn run() {
             labels::save_label,
             labels::delete_label,
             labels::set_session_labels,
+            remote_settings::remote_settings,
+            remote_settings::remote_settings_set,
             screen::screen_status,
             screen::screen_set,
             screen::screen_request_permission,

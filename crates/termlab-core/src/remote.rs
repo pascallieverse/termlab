@@ -68,3 +68,54 @@ pub trait RemoteControl: Send + Sync {
     /// stay reachable even with no sessions running).
     fn keeps_alive(&self) -> bool;
 }
+
+/// Remote-access preferences the app sets on this computer, kept in
+/// `<data-dir>/remote-settings.json`. `termlabd` reads them; only the app writes them.
+pub const SETTINGS_FILE: &str = "remote-settings.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSettings {
+    /// While linked, the computer doesn't fall asleep when idle, so it stays reachable.
+    /// On by default: a sleeping computer only answers for a minute now and then.
+    #[serde(default = "yes")]
+    pub keep_awake: bool,
+}
+
+const fn yes() -> bool {
+    true
+}
+
+impl Default for RemoteSettings {
+    fn default() -> Self {
+        Self { keep_awake: true }
+    }
+}
+
+pub fn load_settings(dir: &std::path::Path) -> RemoteSettings {
+    std::fs::read(dir.join(SETTINGS_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_settings(dir: &std::path::Path, s: RemoteSettings) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{SETTINGS_FILE}.tmp"));
+    std::fs::write(&tmp, serde_json::to_vec(&s).unwrap_or_default())?;
+    std::fs::rename(tmp, dir.join(SETTINGS_FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_awake_defaults_to_on_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(load_settings(dir.path()).keep_awake);
+        std::fs::write(dir.path().join(SETTINGS_FILE), "{}").unwrap();
+        assert!(load_settings(dir.path()).keep_awake);
+        save_settings(dir.path(), RemoteSettings { keep_awake: false }).unwrap();
+        assert!(!load_settings(dir.path()).keep_awake);
+    }
+}
