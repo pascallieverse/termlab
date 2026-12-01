@@ -1089,6 +1089,19 @@ legend.label { margin-bottom: 8px; }
 }
 
 /* Project ordering: a dedicated handle leaves collapse and session buttons unchanged. */
+.env-editor-wrap { display: flex; flex-direction: column; gap: 8px; }
+.env-find { display: flex; align-items: center; gap: 4px; }
+.env-find-field { flex: 1; height: 32px; }
+.env-find-count { flex: none; font-variant-numeric: tabular-nums; }
+.env-find-prev svg { transform: rotate(-90deg); }
+.env-find-next svg { transform: rotate(90deg); }
+/* Matches sit under the highlighted text; only their backgrounds show. */
+.env-editor-marks {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  color: transparent; -webkit-text-fill-color: transparent;
+}
+.env-editor-marks mark { color: transparent; background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 2px; }
+.env-editor-marks mark.current { background: color-mix(in srgb, var(--accent) 65%, transparent); }
 .folder-group { position: relative; }
 .folder-group.is-dragging { opacity: 0.5; }
 .folder-group.drop-before::before, .folder-group.drop-after::after {
@@ -1096,6 +1109,8 @@ legend.label { margin-bottom: 8px; }
   background: var(--running); border-radius: 2px; pointer-events: none; z-index: 1;
 }
 .folder-group.drop-before::before { top: -1px; }
+  .env-editor-marks mark { background: Mark; }
+  .env-editor-marks mark.current { background: Highlight; }
 .folder-group.drop-after::after { bottom: -1px; }
 .folder-drag {
   flex: none; display: grid; place-items: center; width: 18px; height: 28px;
