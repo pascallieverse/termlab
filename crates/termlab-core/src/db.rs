@@ -166,13 +166,97 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX sessions_folder ON sessions(folder_id);
     CREATE INDEX sessions_agent_session ON sessions(agent, agent_session_id);
     "#,
+    // 12: OpenCode sessions ('opencode'). Rebuilt like 11.
+    r#"
+    CREATE TABLE sessions_v12 (
+        id                TEXT PRIMARY KEY,
+        folder_id         INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+        agent             TEXT NOT NULL CHECK (agent IN ('claude','codex','vibe','antigravity','aider','shell','opencode')),
+        title             TEXT NOT NULL,
+        model             TEXT,
+        permission_mode   TEXT,
+        isolation         TEXT NOT NULL DEFAULT 'checkout',
+        agent_session_id  TEXT,
+        status            TEXT NOT NULL,
+        exit_code         INTEGER,
+        created_at        INTEGER NOT NULL,
+        last_activity_at  INTEGER NOT NULL,
+        billing           TEXT NOT NULL DEFAULT 'unknown',
+        start_commit      TEXT,
+        transcript_path   TEXT,
+        notify            INTEGER NOT NULL DEFAULT 1,
+        origin            TEXT NOT NULL DEFAULT 'termlab',
+        term_cols         INTEGER,
+        term_rows         INTEGER,
+        resume_on_start   INTEGER NOT NULL DEFAULT 0,
+        agent_title       TEXT,
+        color             TEXT,
+        on_hold           INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO sessions_v12 (id, folder_id, agent, title, model, permission_mode, isolation,
+            agent_session_id, status, exit_code, created_at, last_activity_at, billing,
+            start_commit, transcript_path, notify, origin, term_cols, term_rows,
+            resume_on_start, agent_title, color, on_hold)
+        SELECT id, folder_id, agent, title, model, permission_mode, isolation,
+            agent_session_id, status, exit_code, created_at, last_activity_at, billing,
+            start_commit, transcript_path, notify, origin, term_cols, term_rows,
+            resume_on_start, agent_title, color, on_hold
+        FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_v12 RENAME TO sessions;
+    CREATE INDEX sessions_folder ON sessions(folder_id);
+    CREATE INDEX sessions_agent_session ON sessions(agent, agent_session_id);
+    "#,
+    // 13: no list of agents in the schema any more. Every new agent needed a rebuild like
+    //     11 and 12 (and locked older releases out); `AgentId` already rejects unknown
+    //     values on both writing and reading. Rebuilt like 11.
+    r#"
+    CREATE TABLE sessions_v13 (
+        id                TEXT PRIMARY KEY,
+        folder_id         INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+        agent             TEXT NOT NULL,
+        title             TEXT NOT NULL,
+        model             TEXT,
+        permission_mode   TEXT,
+        isolation         TEXT NOT NULL DEFAULT 'checkout',
+        agent_session_id  TEXT,
+        status            TEXT NOT NULL,
+        exit_code         INTEGER,
+        created_at        INTEGER NOT NULL,
+        last_activity_at  INTEGER NOT NULL,
+        billing           TEXT NOT NULL DEFAULT 'unknown',
+        start_commit      TEXT,
+        transcript_path   TEXT,
+        notify            INTEGER NOT NULL DEFAULT 1,
+        origin            TEXT NOT NULL DEFAULT 'termlab',
+        term_cols         INTEGER,
+        term_rows         INTEGER,
+        resume_on_start   INTEGER NOT NULL DEFAULT 0,
+        agent_title       TEXT,
+        color             TEXT,
+        on_hold           INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO sessions_v13 (id, folder_id, agent, title, model, permission_mode, isolation,
+            agent_session_id, status, exit_code, created_at, last_activity_at, billing,
+            start_commit, transcript_path, notify, origin, term_cols, term_rows,
+            resume_on_start, agent_title, color, on_hold)
+        SELECT id, folder_id, agent, title, model, permission_mode, isolation,
+            agent_session_id, status, exit_code, created_at, last_activity_at, billing,
+            start_commit, transcript_path, notify, origin, term_cols, term_rows,
+            resume_on_start, agent_title, color, on_hold
+        FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_v13 RENAME TO sessions;
+    CREATE INDEX sessions_folder ON sessions(folder_id);
+    CREATE INDEX sessions_agent_session ON sessions(agent, agent_session_id);
+    "#,
 ];
 
 /// Migrations that rebuild a table other tables point at. Dropping the old table with
 /// foreign keys on would cascade-delete those rows (a session's hook events), so foreign
 /// keys are off while they run (SQLite only allows that outside a transaction) and checked
 /// before committing.
-const REBUILD_MIGRATIONS: &[usize] = &[11];
+const REBUILD_MIGRATIONS: &[usize] = &[11, 12, 13];
 
 /// Migration 9 adds `folders.sort_order`. Some databases already have that column (it was
 /// first introduced by editing the initial schema, and added by hand to databases in use),
@@ -913,6 +997,48 @@ mod tests {
         db.insert_session(&shell).unwrap();
         assert_eq!(db.session(shell.id).unwrap().agent, AgentId::Shell);
         // Foreign keys are back on: deleting a session still removes its events.
+        db.delete_session(s.id).unwrap();
+        assert!(db.hook_events(s.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn opencode_sessions_migrate_without_losing_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.sqlite");
+        let s;
+        {
+            let db = Db::open(&path).unwrap();
+            let f = db.add_folder("api", Path::new("/src/api"), 1).unwrap();
+            s = sample_session(f.id);
+            db.insert_session(&s).unwrap();
+            db.add_hook_event(s.id, 1_500, "Stop", "Finished its turn")
+                .unwrap();
+            // Back to the schema before OpenCode: the old CHECK constraint, version 11.
+            db.conn
+                .execute_batch(
+                    "PRAGMA foreign_keys = OFF;
+                     PRAGMA writable_schema = ON;
+                     UPDATE sqlite_master SET sql = replace(sql, ',''opencode''', '')
+                         WHERE name = 'sessions';
+                     PRAGMA writable_schema = OFF;",
+                )
+                .unwrap();
+            db.conn.pragma_update(None, "user_version", 11).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.len());
+        assert_eq!(db.session(s.id).unwrap(), s);
+        assert_eq!(db.hook_events(s.id).unwrap().len(), 1);
+        let mut oc = sample_session(s.folder_id);
+        oc.agent = AgentId::Opencode;
+        db.insert_session(&oc).unwrap();
+        assert_eq!(db.session(oc.id).unwrap().agent, AgentId::Opencode);
+        // Since 13 the schema doesn't list agents: a later one is stored without a migration.
+        let mut gemini = sample_session(s.folder_id);
+        gemini.agent = AgentId::Gemini;
+        db.insert_session(&gemini).unwrap();
+        assert_eq!(db.session(gemini.id).unwrap().agent, AgentId::Gemini);
+        // Foreign keys are back on after the rebuilds.
         db.delete_session(s.id).unwrap();
         assert!(db.hook_events(s.id).unwrap().is_empty());
     }

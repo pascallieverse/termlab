@@ -663,6 +663,8 @@ impl Bridge {
                         "name": a.name,
                         "model_flag": a.model_flag,
                         "models": a.model_suggestions.iter().take(20).collect::<Vec<_>>(),
+                        "permissions": a.permissions,
+                        "initial_prompt": a.initial_prompt,
                     })
                 })
                 .collect();

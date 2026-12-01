@@ -29,9 +29,9 @@ export function splitReplaySize(bytes: Uint8Array): { size: { cols: number; rows
 /**
  * Agents that attach a clipboard image on Ctrl+V and don't handle ⌘V for images (each one's
  * own docs: Codex "Paste an image with Ctrl+V", Vibe's Ctrl+V / `/paste-image`, Antigravity's
- * "Paste image/video" key). Claude Code handles ⌘V itself, so it isn't listed.
+ * "Paste image/video" key, OpenCode's `input_paste` key, ctrl+v by default). Claude Code handles ⌘V itself, so it isn't listed.
  */
-const CTRL_V_IMAGE_AGENTS = new Set<AgentId>(["codex", "vibe", "antigravity"]);
+const CTRL_V_IMAGE_AGENTS = new Set<AgentId>(["codex", "vibe", "antigravity", "opencode"]);
 
 /** A paste that carries an image and no text (a screenshot, an image copied in a browser). */
 function isImageOnlyPaste(data: DataTransfer): boolean {

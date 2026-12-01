@@ -66,6 +66,26 @@ pub enum Request {
     },
     Agents,
     RefreshAgents,
+    /// Starts installing an agent's CLI (Settings › Agents); answers with its progress.
+    InstallAgent {
+        agent: AgentId,
+    },
+    /// Starts updating an installed agent the way it was installed.
+    UpgradeAgent {
+        agent: AgentId,
+    },
+    /// Starts removing an installed agent the way it was installed.
+    UninstallAgent {
+        agent: AgentId,
+    },
+    /// Looks up the newest versions online (`force`: now, and look for agents again);
+    /// answers with the agents.
+    CheckAgentUpdates {
+        #[serde(default)]
+        force: bool,
+    },
+    /// Progress of the installs, updates and uninstalls started since the service started.
+    AgentInstalls,
     /// Each agent's subscription plan limits, as last reported.
     PlanUsage,
     /// Asks the agents for fresh limits in the background; answers with the current ones.
@@ -510,6 +530,11 @@ pub fn dispatch(tl: &Arc<Termlab>, req: Request) -> Result<Value, String> {
             tl.refresh_agents();
             to_value(Ok::<_, CoreError>(tl.agents()))
         }
+        InstallAgent { agent } => to_value(tl.install_agent(agent)),
+        UpgradeAgent { agent } => to_value(tl.upgrade_agent(agent)),
+        UninstallAgent { agent } => to_value(tl.uninstall_agent(agent)),
+        CheckAgentUpdates { force } => to_value(Ok::<_, CoreError>(tl.check_agent_updates(force))),
+        AgentInstalls => to_value(Ok::<_, CoreError>(tl.agent_installs())),
         ListSessions => to_value(tl.list_sessions()),
         Session { id } => to_value(tl.session(id)),
         PreviewCommand { request, id } => to_value(tl.preview_command(&request, id)),

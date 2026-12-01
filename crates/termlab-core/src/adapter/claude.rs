@@ -685,6 +685,23 @@ impl AgentAdapter for ClaudeAdapter {
         "claude"
     }
 
+    fn install(&self) -> Option<super::Installer> {
+        Some(super::Installer {
+            unix: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            windows: Some("irm https://claude.ai/install.ps1 | iex"),
+            url: "https://code.claude.com/docs",
+            dirs: &[".local/bin"],
+        })
+    }
+
+    fn release(&self) -> Option<super::Release> {
+        Some(super::Release::Npm("@anthropic-ai/claude-code"))
+    }
+
+    fn self_update(&self) -> Option<&'static [&'static str]> {
+        Some(&["update"])
+    }
+
     fn api_key_vars(&self) -> &'static [&'static str] {
         &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
     }

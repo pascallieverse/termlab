@@ -10,7 +10,7 @@ import { api, errorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useLive } from '@/live/LiveProvider';
-import type { IncomingCall, IncomingHook, PermissionPreset, SessionLabel } from '@/types';
+import { effectivePermission, type IncomingCall, type IncomingHook, type PermissionPreset, type SessionLabel } from '@/types';
 import { Field, LabelChip, inputClass, labelHex, selectClass, useScrollIntoView } from './webhook-ui';
 
 const PERMISSIONS: { value: PermissionPreset; label: string; desc: string }[] = [
@@ -316,7 +316,7 @@ function HookForm({
             labels_template: labelsTemplate.trim(),
             create_labels: createLabels,
             agent,
-            permission,
+            permission: effectivePermission(permission, info),
             model: info?.model_flag ? model.trim() : '',
             title: title.trim(),
             message,
@@ -391,7 +391,8 @@ function HookForm({
                             }}
                             className={selectClass}
                         >
-                            {mp?.agents.map((a) => (
+                            {/* The webhook's text is the first message: only agents that take one. */}
+                            {mp?.agents.filter((a) => a.initial_prompt !== false).map((a) => (
                                 <option key={a.agent} value={a.agent}>
                                     {a.name}
                                 </option>
@@ -564,9 +565,15 @@ function HookForm({
 
                 <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
                     <legend className="pb-2 text-sm font-medium">Permissions</legend>
-                    <Segmented label="Permissions" options={PERMISSIONS} value={permission} onChange={setPermission} className="self-start" />
-                    <span className={cn('text-[13px]', permission === 'full_auto' ? 'text-bad' : 'text-dim')}>
-                        {PERMISSIONS.find((p) => p.value === permission)?.desc}
+                    <Segmented
+                        label="Permissions"
+                        options={PERMISSIONS.filter((p) => !info?.permissions || info.permissions.includes(p.value))}
+                        value={effectivePermission(permission, info)}
+                        onChange={setPermission}
+                        className="self-start"
+                    />
+                    <span className={cn('text-[13px]', effectivePermission(permission, info) === 'full_auto' ? 'text-bad' : 'text-dim')}>
+                        {PERMISSIONS.find((p) => p.value === effectivePermission(permission, info))?.desc}
                     </span>
                 </fieldset>
 

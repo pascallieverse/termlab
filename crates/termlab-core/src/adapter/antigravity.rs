@@ -74,6 +74,19 @@ impl AgentAdapter for AntigravityAdapter {
         "agy"
     }
 
+    fn install(&self) -> Option<super::Installer> {
+        Some(super::Installer {
+            unix: Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+            windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
+            url: "https://antigravity.google/docs",
+            dirs: &[".local/bin", "AppData/Local/agy/bin"],
+        })
+    }
+
+    fn self_update(&self) -> Option<&'static [&'static str]> {
+        Some(&["update"])
+    }
+
     fn api_key_vars(&self) -> &'static [&'static str] {
         &["GEMINI_API_KEY", "GOOGLE_API_KEY"]
     }

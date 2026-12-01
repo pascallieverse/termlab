@@ -3,7 +3,22 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type AgentId = "claude" | "codex" | "vibe" | "antigravity" | "shell";
+export type AgentId =
+  | "claude"
+  | "codex"
+  | "vibe"
+  | "antigravity"
+  | "opencode"
+  | "gemini"
+  | "copilot"
+  | "cursor"
+  | "amp"
+  | "qwen"
+  | "droid"
+  | "goose"
+  | "crush"
+  | "aider"
+  | "shell";
 export type SessionStatus = "needs_you" | "running" | "idle" | "done" | "error";
 export type Billing = "subscription" | "api_key" | "unknown";
 export type PermissionPreset = "ask_first" | "auto_edit" | "full_auto";
@@ -145,6 +160,37 @@ export interface AgentInfo {
   canFork: boolean;
   hooks: boolean;
   verified: boolean;
+  /** How to install it; null for what Termlab doesn't offer to install (the terminal). */
+  install: InstallHint | null;
+  /** The permission presets it can honour; the daemon refuses the others. */
+  permissions: PermissionPreset[];
+  /** Whether it can start with a first message (a hand-off's brief). */
+  initialPrompt: boolean;
+  /** A newer version than the installed one, once Settings has looked online. */
+  updateAvailable: string | null;
+  /** What Update runs for the installed copy; null when Termlab can't update it. */
+  updateCommand: string | null;
+  /** What Uninstall runs; null for a copy Termlab doesn't know how to remove. */
+  uninstallCommand: string | null;
+}
+
+export interface InstallHint {
+  /** The vendor's install command for this platform; null where it has none. */
+  command: string | null;
+  url: string;
+}
+
+export type AgentAction = "install" | "update" | "uninstall";
+
+/** An install, update or uninstall started from Settings › Agents. */
+export interface AgentInstall {
+  agent: AgentId;
+  action: AgentAction;
+  command: string;
+  state: "running" | "done" | "failed";
+  output: string;
+  startedAt: number;
+  finishedAt: number | null;
 }
 
 export interface ChangedFile {
@@ -289,6 +335,20 @@ export type ScreenStatus = {
   active: { pid: number; startedAt: number; viewer: string } | null;
 };
 
+/** Fields an older background service doesn't send (it keeps running across app updates
+ *  while sessions live): what it did before they existed. */
+function withAgentDefaults(list: AgentInfo[]): AgentInfo[] {
+  return list.map((a) => ({
+    ...a,
+    install: a.install ?? null,
+    permissions: a.permissions ?? ["ask_first", "auto_edit", "full_auto"],
+    initialPrompt: a.initialPrompt ?? true,
+    updateAvailable: a.updateAvailable ?? null,
+    updateCommand: a.updateCommand ?? null,
+    uninstallCommand: a.uninstallCommand ?? null,
+  }));
+}
+
 function call<T>(method: string, params?: unknown): Promise<T> {
   const request = params === undefined ? { method } : { method, params };
   return invoke<T>("daemon_call", { request });
@@ -324,12 +384,20 @@ export const api = {
   /** Replaces a project's notes; blank text removes them. */
   saveProjectNotes: (project: string, text: string) =>
     invoke<ProjectNotes>("save_project_notes", { project, text }),
-  agents: () => call<AgentInfo[]>("agents"),
+  agents: () => call<AgentInfo[]>("agents").then(withAgentDefaults),
   /** Each agent's subscription plan limits, as last reported (none: an empty list). */
   planUsage: () => call<unknown>("planUsage").then(asUsageList),
   /** Asks the agents for fresh limits in the background; answers with the current ones. */
   refreshPlanUsage: () => call<unknown>("refreshPlanUsage").then(asUsageList),
-  refreshAgents: () => call<AgentInfo[]>("refreshAgents"),
+  refreshAgents: () => call<AgentInfo[]>("refreshAgents").then(withAgentDefaults),
+  /** Starts installing an agent's CLI in the background; answers with its progress. */
+  installAgent: (agent: AgentId) => call<AgentInstall>("installAgent", { agent }),
+  upgradeAgent: (agent: AgentId) => call<AgentInstall>("upgradeAgent", { agent }),
+  uninstallAgent: (agent: AgentId) => call<AgentInstall>("uninstallAgent", { agent }),
+  /** Looks online for newer versions (`force`: now, and looks for agents again). */
+  checkAgentUpdates: (force: boolean) => call<AgentInfo[]>("checkAgentUpdates", { force }).then(withAgentDefaults),
+  agentInstalls: () =>
+    call<AgentInstall[]>("agentInstalls").then((l) => l.map((i) => ({ ...i, action: i.action ?? "install" }))),
   session: (id: string) => call<Session>("session", { id }),
   listSessions: () => call<Session[]>("listSessions"),
   previewCommand: (request: StartRequest, id: string) =>

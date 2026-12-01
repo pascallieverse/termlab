@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { PERMISSIONS, defaultPermission, setDefaultPermission } from "./agents";
-import type { PermissionPreset } from "./api";
+import { api, type AgentAction, type AgentId, type AgentInfo, type AgentInstall, type PermissionPreset } from "./api";
 import { animeArtEnabled, setAnimeArtEnabled } from "./AnimeCard";
 import { Dialog } from "./Dialog";
 import { RemoteSection } from "./RemoteSection";
@@ -42,7 +42,7 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
   { id: "remote", label: "Remote access", icon: "globe", desc: "Watch and answer these sessions from a browser or your phone." },
   { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the sidebar extras." },
   { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
-  { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents Termlab found on this computer." },
+  { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
   { id: "shortcuts", label: "Shortcuts", icon: "keyboard", desc: "Keyboard shortcuts, and the keys that trigger them." },
   { id: "about", label: "About", icon: "info", desc: "Version and updates." },
 ];
@@ -52,6 +52,11 @@ const SHIFT = IS_MAC ? "⇧" : "Shift+";
 
 /** The section shown when Settings opens again in this window. */
 let lastSection: SectionId = "general";
+
+/** Makes Settings open on `id` next time (before `setSettingsOpen(true)`). */
+export function settingsOpenAt(id: SectionId) {
+  lastSection = id;
+}
 
 export function SettingsDialog() {
   const store = useStore();
@@ -471,66 +476,302 @@ function TerminalPreview() {
 function AgentsSection() {
   const store = useStore();
   const [checking, setChecking] = useState(false);
+  const [open, setOpen] = useState<AgentId | null>(null);
+  const installs = store.installs;
+  const agents = (store.agents ?? []).filter((a) => a.agent !== "shell");
+  const installed = agents.filter((a) => a.installed);
+  const available = agents.filter((a) => !a.installed && a.install);
+
+  // Newer versions, looked up online at most every few hours (the service remembers).
+  useEffect(() => {
+    void store.checkAgentUpdates(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <>
       <Group
-        title="Detected agents"
-        note="Termlab runs each agent's own CLI, with its own login. Install one and check again to use it here."
+        title="Installed"
+        note="Termlab runs each agent's own CLI, with its own login. Only these are offered for new sessions."
       >
         {store.agents === null ? (
           <Row title="Looking…" />
+        ) : installed.length === 0 ? (
+          <Row title="No agents found" desc="Install one below, or check again after installing it yourself." />
         ) : (
-          store.agents.filter((a) => a.agent !== "shell").map((a) => (
-            <div key={a.agent} className={`settings-row agent-row${a.installed ? "" : " missing"}`}>
-              <Monogram agent={a.agent} size={30} />
-              <div className="settings-row-text">
-                <span className="settings-row-title">
-                  {a.name}
-                  {a.installed && (
-                    <span className="mono muted small agent-version" title={a.installed.path}>
-                      {a.installed.version ?? "installed"}
+          installed.map((a) => {
+            const run = installs[a.agent];
+            const busy = run?.state === "running";
+            const live = store.sessions.filter((s) => s.agent === a.agent && s.live).length;
+            return (
+              <div key={a.agent} className="agent-install">
+                <div className="settings-row agent-row">
+                  <Monogram agent={a.agent} size={30} />
+                  <div className="settings-row-text">
+                    <span className="settings-row-title">
+                      <span className="agent-name">{a.name}</span>
+                      <span className="mono muted small agent-version">{a.installed!.version ?? "installed"}</span>
+                      {run?.state === "done" && run.action === "install" && <span className="tag small done">Just installed</span>}
+                      {run?.state === "done" && run.action === "update" && <span className="tag small done">Updated</span>}
                     </span>
-                  )}
-                </span>
-                <span className="muted small">
-                  {!a.installed
-                    ? `${a.binary} isn't on your PATH`
-                    : a.installed.loginBilling === "subscription"
-                      ? "Signed in with a subscription"
-                      : a.installed.loginBilling === "api_key"
-                        ? "Signed in with an API key"
-                        : <span className="mono">{a.installed.path}</span>}
-                </span>
+                    <span className="muted small agent-install-command" title={a.installed!.path}>
+                      {a.installed!.loginBilling === "subscription" ? (
+                        "Signed in with a subscription"
+                      ) : a.installed!.loginBilling === "api_key" ? (
+                        "Signed in with an API key"
+                      ) : (
+                        <span className="mono">{shortPath(a.installed!.path)}</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="agent-install-actions">
+                    {a.updateAvailable && a.updateCommand && (
+                      <button
+                        className="btn small primary"
+                        disabled={busy}
+                        title={a.updateCommand}
+                        onClick={() => void store.agentAction(a.agent, "update")}
+                      >
+                        {busy && run?.action === "update" ? "Updating…" : `Update to ${a.updateAvailable}`}
+                      </button>
+                    )}
+                    <button
+                      className={`icon-btn agent-manage-toggle${open === a.agent ? " open" : ""}`}
+                      aria-label={`Manage ${a.name}`}
+                      aria-expanded={open === a.agent}
+                      title="Details, update and uninstall"
+                      onClick={() => setOpen(open === a.agent ? null : a.agent)}
+                    >
+                      <Icon name="chevron" />
+                    </button>
+                  </div>
+                </div>
+                {open === a.agent && <ManageAgent agent={a} busy={busy} live={live} />}
+                {run && run.action !== "install" && run.state !== "done" && <RunLog run={run} />}
               </div>
-              <div className="agent-caps">
-                {a.installed ? (
-                  <>
-                    {a.hooks && <span className="tag" title="Termlab sees when it needs you and what it's doing">Live status</span>}
-                    {a.canResume && <span className="tag">Resume</span>}
-                    {a.canFork && <span className="tag">Fork</span>}
-                  </>
-                ) : (
-                  <span className="tag">Not installed</span>
-                )}
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </Group>
-      <div>
+      {available.length > 0 && (
+        <Group
+          title="Available to install"
+          note="Install runs the vendor's own installer in your login shell, as if you typed the command in a terminal."
+        >
+          {available.map((a) => {
+            const run = installs[a.agent];
+            const installing = run?.action === "install" ? run : undefined;
+            const command = a.install!.command;
+            return (
+              <div key={a.agent} className="agent-install">
+                <div className="settings-row agent-row missing">
+                  <Monogram agent={a.agent} size={30} />
+                  <div className="settings-row-text">
+                    <span className="settings-row-title">{a.name}</span>
+                    {command ? (
+                      <span className="mono muted small agent-install-command" title={command}>
+                        {command}
+                      </span>
+                    ) : (
+                      <span className="muted small">No install command for this platform. See its website.</span>
+                    )}
+                  </div>
+                  <div className="agent-install-actions">
+                    <button
+                      className="btn small"
+                      title={a.install!.url}
+                      onClick={() => void api.openExternal(a.install!.url).catch(() => {})}
+                    >
+                      <Icon name="globe" /> Website
+                    </button>
+                    {command && (
+                      <button
+                        className="btn small"
+                        title="Copy the command"
+                        onClick={() => void navigator.clipboard?.writeText(command).catch(() => {})}
+                      >
+                        Copy
+                      </button>
+                    )}
+                    {command && (
+                      <button
+                        className="btn small primary"
+                        disabled={run?.state === "running"}
+                        onClick={() => void store.agentAction(a.agent, "install")}
+                      >
+                        {installing?.state === "running" ? "Installing…" : installing?.state === "failed" ? "Try again" : "Install"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {installing && installing.state !== "done" && <RunLog run={installing} />}
+              </div>
+            );
+          })}
+        </Group>
+      )}
+      <div className="agent-check">
         <button
           className="btn"
           disabled={checking}
           onClick={async () => {
             setChecking(true);
-            await store.refreshAgents();
+            await store.checkAgentUpdates(true);
             setChecking(false);
           }}
         >
           <Icon name="refresh" /> {checking ? "Checking…" : "Check again"}
         </button>
+        <span className="muted small">Looks for agents on this computer, and online for newer versions.</span>
       </div>
     </>
+  );
+}
+
+const ACTION_WORDS: Record<AgentAction, { ing: string; noun: string }> = {
+  install: { ing: "Installing", noun: "install" },
+  update: { ing: "Updating", noun: "update" },
+  uninstall: { ing: "Uninstalling", noun: "uninstall" },
+};
+
+/** What a running or failed install, update or uninstall is doing, or said. */
+function RunLog({ run }: { run: AgentInstall }) {
+  const words = ACTION_WORDS[run.action];
+  return (
+    <div className={`agent-install-log${run.state === "failed" ? " failed" : ""}`}>
+      <span className="small">
+        {run.state === "running" ? (
+          <>
+            {words.ing} for <Elapsed since={run.startedAt} />. It keeps going if you close Settings.
+          </>
+        ) : (
+          `The ${words.noun} didn't finish. What it said:`
+        )}
+      </span>
+      <InstallOutput text={run.output} running={run.state === "running"} />
+    </div>
+  );
+}
+
+/** `/Users/me/.local/bin/vibe` as `~/.local/bin/vibe`. */
+function shortPath(path: string): string {
+  return path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\])/, "~");
+}
+
+/** An installed agent's details, and its update and uninstall with the commands they run. */
+function ManageAgent({ agent: a, busy, live }: { agent: AgentInfo; busy: boolean; live: number }) {
+  const store = useStore();
+  const [confirm, setConfirm] = useState(false);
+  const capsText = [a.hooks && "live status", a.canResume && "resume", a.canFork && "fork"].filter(Boolean).join(", ");
+  return (
+    <div className="agent-manage">
+      <dl className="agent-facts small">
+        {a.installed!.loginBilling !== "unknown" && (
+          <>
+            <dt className="muted">Program</dt>
+            <dd className="mono">{a.installed!.path}</dd>
+          </>
+        )}
+        <dt className="muted">In Termlab</dt>
+        <dd>
+          {capsText ? capsText[0].toUpperCase() + capsText.slice(1) : "Runs in a terminal"}
+          {!a.verified && (
+            <span className="muted" title="Its flags weren't checked against an installed copy">
+              {" "}· unverified
+            </span>
+          )}
+        </dd>
+      </dl>
+      {!a.updateCommand && !a.uninstallCommand && (
+        <span className="muted small">
+          Termlab can't tell how this copy was installed. Update or remove it the way you installed it.
+        </span>
+      )}
+      {a.updateCommand && (
+        <div className="agent-manage-item">
+          <div className="agent-manage-text">
+            <span className="small">
+              {a.updateAvailable ? `Update to ${a.updateAvailable}` : "Update"}
+              {!a.updateAvailable && <span className="muted"> · installs the newest version, if there is one</span>}
+            </span>
+            <code className="agent-command mono small">{a.updateCommand}</code>
+          </div>
+          <div className="agent-install-actions">
+            <button className="btn small" disabled={busy} onClick={() => void store.agentAction(a.agent, "update")}>
+              <Icon name="refresh" /> Update
+            </button>
+          </div>
+        </div>
+      )}
+      {a.uninstallCommand && (
+        <div className="agent-manage-item">
+          <div className="agent-manage-text">
+            <span className="small">
+              Uninstall
+              <span className="muted">
+                {live > 0
+                  ? ` · running in ${live} session${live === 1 ? "" : "s"}: stop ${live === 1 ? "it" : "them"} first`
+                  : " · its settings and chat history stay"}
+              </span>
+            </span>
+            <code className="agent-command mono small">{a.uninstallCommand}</code>
+          </div>
+          <div className="agent-install-actions">
+            {confirm ? (
+              <>
+                <button className="btn small" onClick={() => setConfirm(false)}>
+                  Cancel
+                </button>
+                <button
+                  className="btn small danger"
+                  disabled={busy || live > 0}
+                  onClick={() => {
+                    setConfirm(false);
+                    void store.agentAction(a.agent, "uninstall");
+                  }}
+                >
+                  Uninstall {a.name}
+                </button>
+              </>
+            ) : (
+              <button className="btn small" disabled={busy || live > 0} onClick={() => setConfirm(true)}>
+                <Icon name="trash" /> Uninstall
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An installer's output, kept scrolled to the end while it grows. */
+function InstallOutput({ text, running }: { text: string; running: boolean }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [text]);
+  return (
+    <pre ref={ref} className="agent-install-output mono small">
+      {text.trim() ||
+        (running ? "Nothing printed yet. Some installers, npm among them, only print when they're done." : "It printed nothing.")}
+    </pre>
+  );
+}
+
+/** Time since `since` (ms), as 0:42, ticking. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = Math.max(0, Math.floor((now - since) / 1000));
+  return (
+    <span className="mono">
+      {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")}
+    </span>
   );
 }
 
@@ -539,7 +780,7 @@ const FIXED_SHORTCUTS: { group: string; items: { keys: string[]; label: string }
     group: "Terminal",
     items: [
       { keys: [`${SHIFT}↵`], label: "New line in Claude Code's prompt" },
-      { keys: [`${MOD}V`], label: "Paste a screenshot into Codex, Vibe or Antigravity" },
+      { keys: [`${MOD}V`], label: "Paste a screenshot into Codex, Vibe, Antigravity or OpenCode" },
     ],
   },
   {

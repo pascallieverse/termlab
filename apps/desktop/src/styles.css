@@ -145,6 +145,7 @@ h1, h2, h3 { margin: 0; }
 }
 .tag { font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--outline-strong); color: var(--muted); white-space: nowrap; }
 .tag.live { border-color: #5b9bff66; color: #a8ccff; }
+.tag.done { border-color: color-mix(in srgb, var(--done) 45%, transparent); color: var(--done); }
 
 /* ---- labels ---- */
 /* A session label: a dot of its colour (`--label-color`, set from the label) and its name,
@@ -791,11 +792,18 @@ body.session-dragging, body.session-dragging * { cursor: grabbing !important; }
 .label { padding: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 legend.label { margin-bottom: 8px; }
 .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.agent-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+/* Compact cards (logo beside the name), three to a row: 2 x 3 when the dialog is narrow. */
+.agent-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.field:has(> .agent-cards) { container-type: inline-size; }
+@container (max-width: 520px) { .agent-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .agent-card, .perm-card {
   display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px;
   border-radius: 10px; text-align: left; background: var(--bg); border: 1px solid var(--border); min-height: 44px;
 }
+.agent-card { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0; }
+.agent-card > :first-child { flex-shrink: 0; }
+.agent-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-card-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-card.on, .perm-card.on { background: var(--selected); border-color: var(--accent); }
 .agent-card-name { font-size: 13px; font-weight: 600; }
 .perm-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
@@ -954,7 +962,10 @@ legend.label { margin-bottom: 8px; }
 .agent-row.missing .monogram { filter: grayscale(1); opacity: 0.5; }
 .agent-row.missing .settings-row-title { color: var(--muted); }
 .agent-version { font-weight: 400; }
-.agent-caps { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 45%; }
+.agent-row .settings-row-title { min-width: 0; }
+.agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-version, .agent-row .tag { flex: 0 0 auto; }
+.tag.small { font-size: 11px; padding: 1px 7px; font-weight: 400; }
 
 .shortcut-row { min-height: 44px; justify-content: space-between; }
 .shortcut-keys { display: flex; gap: 4px; flex: 0 0 auto; }
@@ -1078,17 +1089,6 @@ legend.label { margin-bottom: 8px; }
   color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--text);
 }
 .env-editor-input::selection { background: var(--selection); color: var(--text); -webkit-text-fill-color: var(--text); }
-.env-token-key { color: var(--link); }
-.env-token-equals { color: var(--text-2); }
-.env-token-string { color: var(--done); }
-.env-token-comment { color: var(--muted); }
-.env-token-keyword { color: var(--accent); }
-@media (forced-colors: active) {
-  .env-editor-highlight { display: none; }
-  .env-editor-input { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
-}
-
-/* Project ordering: a dedicated handle leaves collapse and session buttons unchanged. */
 .env-editor-wrap { display: flex; flex-direction: column; gap: 8px; }
 .env-find { display: flex; align-items: center; gap: 4px; }
 .env-find-field { flex: 1; height: 32px; }
@@ -1102,6 +1102,19 @@ legend.label { margin-bottom: 8px; }
 }
 .env-editor-marks mark { color: transparent; background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 2px; }
 .env-editor-marks mark.current { background: color-mix(in srgb, var(--accent) 65%, transparent); }
+.env-token-key { color: var(--link); }
+.env-token-equals { color: var(--text-2); }
+.env-token-string { color: var(--done); }
+.env-token-comment { color: var(--muted); }
+.env-token-keyword { color: var(--accent); }
+@media (forced-colors: active) {
+  .env-editor-highlight { display: none; }
+  .env-editor-marks mark { background: Mark; }
+  .env-editor-marks mark.current { background: Highlight; }
+  .env-editor-input { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
+}
+
+/* Project ordering: a dedicated handle leaves collapse and session buttons unchanged. */
 .folder-group { position: relative; }
 .folder-group.is-dragging { opacity: 0.5; }
 .folder-group.drop-before::before, .folder-group.drop-after::after {
@@ -1109,8 +1122,6 @@ legend.label { margin-bottom: 8px; }
   background: var(--running); border-radius: 2px; pointer-events: none; z-index: 1;
 }
 .folder-group.drop-before::before { top: -1px; }
-  .env-editor-marks mark { background: Mark; }
-  .env-editor-marks mark.current { background: Highlight; }
 .folder-group.drop-after::after { bottom: -1px; }
 .folder-drag {
   flex: none; display: grid; place-items: center; width: 18px; height: 28px;
@@ -1119,3 +1130,28 @@ legend.label { margin-bottom: 8px; }
 }
 .folder-drag:hover, .folder-drag:focus-visible { color: var(--text); background: var(--hover); }
 .folder-drag:active { cursor: grabbing; }
+
+/* Settings › Agents: an agent that isn't installed, with its install command and progress. */
+.agent-install + .agent-install { border-top: 1px solid var(--border); }
+.agent-install-command { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-install-actions { display: flex; flex: 0 0 auto; gap: 6px; }
+.agent-install-log { display: flex; flex-direction: column; gap: 6px; padding: 0 14px 12px 60px; color: var(--muted); }
+.agent-install-log.failed { color: var(--amber-text); }
+.agent-manage-toggle svg { transition: transform 0.15s ease; }
+.agent-manage-toggle.open svg { transform: rotate(90deg); }
+.agent-manage { display: flex; flex-direction: column; gap: 12px; padding: 2px 14px 14px 60px; }
+.agent-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.agent-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.agent-manage-item { display: flex; align-items: flex-start; gap: 12px; }
+.agent-manage-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.agent-manage-item .agent-install-actions { padding-top: 2px; }
+.agent-manage-item .agent-install-actions > .btn:only-child { min-width: 104px; justify-content: center; }
+.agent-command {
+  display: block; padding: 5px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border);
+  color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45;
+}
+.agent-check { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.agent-install-output {
+  margin: 0; max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border); color: var(--text); white-space: pre-wrap; word-break: break-word;
+}

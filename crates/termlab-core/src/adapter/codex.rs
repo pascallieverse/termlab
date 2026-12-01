@@ -533,6 +533,19 @@ impl AgentAdapter for CodexAdapter {
         "codex"
     }
 
+    fn install(&self) -> Option<super::Installer> {
+        Some(super::Installer {
+            unix: Some("npm install -g @openai/codex"),
+            windows: Some("npm install -g @openai/codex"),
+            url: "https://github.com/openai/codex",
+            dirs: &[],
+        })
+    }
+
+    fn release(&self) -> Option<super::Release> {
+        Some(super::Release::Npm("@openai/codex"))
+    }
+
     fn api_key_vars(&self) -> &'static [&'static str] {
         &["OPENAI_API_KEY", "CODEX_API_KEY"]
     }

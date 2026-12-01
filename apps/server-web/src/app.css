@@ -1899,9 +1899,10 @@ legend.ns-label {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
 }
+/* Compact cards (logo beside the name), as in the desktop app: six agents fit 3 x 2. */
 .ns-agent-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     gap: 8px;
 }
 .ns-perm-cards {
@@ -1924,6 +1925,27 @@ legend.ns-label {
     text-align: left;
     font: inherit;
     cursor: pointer;
+}
+.ns-agent-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    min-width: 0;
+}
+.ns-agent-card > :first-child {
+    flex-shrink: 0;
+}
+.ns-agent-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.ns-agent-text > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .ns-perm-card {
     gap: 4px;

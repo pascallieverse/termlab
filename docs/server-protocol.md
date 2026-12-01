@@ -33,7 +33,7 @@ type SessionView = {
   folder_id?: number | null;     // the project folder's id on the machine (0.2.9+)
   on_hold?: boolean;             // held in Termlab; listed under On hold only (0.2.9+)
   title: string;
-  agent: string;            // claude | codex | vibe | antigravity | shell
+  agent: string;            // claude | codex | vibe | antigravity | opencode | gemini | copilot | cursor | amp | qwen | droid | goose | crush | aider | shell
   model: string | null;
   branch: string | null;
   status: SessionStatus;
@@ -70,7 +70,11 @@ type ProjectNotes = {
 type MachineProjects = {
   machine_id: number;
   projects: { id: number; name: string; path: string; order: number }[]; // sidebar order
-  agents: { agent: string; name: string; model_flag: boolean; models: string[] }[]; // installed
+  agents: {                 // installed only
+    agent: string; name: string; model_flag: boolean; models: string[];
+    permissions: ("ask_first" | "auto_edit" | "full_auto")[]; // presets it can honour (missing: all)
+    initial_prompt: boolean;  // can start with a first message (missing: true)
+  }[];
 };
 
 // As Termlab reports it (camelCase, like the desktop app's own API).

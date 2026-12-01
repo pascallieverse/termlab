@@ -184,7 +184,7 @@ export function Palette() {
         id: "c:import",
         group: "Actions",
         label: "Load sessions from your agents (everywhere on this Mac)…",
-        keywords: "import claude codex vibe history all existing attach background",
+        keywords: "import claude codex vibe opencode history all existing attach background",
         kind: "command",
         icon: <Icon name="refresh" size={16} />,
         run: () => store.openNewSession({ tab: "resume", everywhere: true }),

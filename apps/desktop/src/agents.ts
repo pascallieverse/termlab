@@ -7,10 +7,36 @@ export const AGENTS: Record<AgentId, { name: string; mono: string; bg: string; f
   codex: { name: "Codex CLI", mono: "CX", bg: "#123026", fg: "#5FD3A8" },
   vibe: { name: "Mistral Vibe", mono: "MV", bg: "#3A2410", fg: "#FFA463" },
   antigravity: { name: "Antigravity", mono: "AG", bg: "#172744", fg: "#8DB6FF" },
+  opencode: { name: "OpenCode", mono: "OC", bg: "#2B2622", fg: "#F1ECEC" },
+  gemini: { name: "Gemini CLI", mono: "GE", bg: "#15233D", fg: "#8AB4F8" },
+  copilot: { name: "Copilot CLI", mono: "CP", bg: "#22262E", fg: "#E6EDF3" },
+  cursor: { name: "Cursor CLI", mono: "CU", bg: "#26262A", fg: "#EDEDED" },
+  amp: { name: "Amp", mono: "AM", bg: "#3A1C17", fg: "#FF7A5C" },
+  qwen: { name: "Qwen Code", mono: "QW", bg: "#211F44", fg: "#A9A3FF" },
+  droid: { name: "Droid", mono: "DR", bg: "#3A2113", fg: "#FF8E52" },
+  goose: { name: "Goose", mono: "GO", bg: "#2A2A2C", fg: "#F2F2F2" },
+  crush: { name: "Crush", mono: "CR", bg: "#311A3B", fg: "#E894FF" },
+  aider: { name: "Aider", mono: "AI", bg: "#14301F", fg: "#5EE08E" },
   shell: { name: "Terminal", mono: ">_", bg: "#24272D", fg: "#C9CED6" },
 };
 
-export const AGENT_ORDER: AgentId[] = ["claude", "codex", "vibe", "antigravity", "shell"];
+export const AGENT_ORDER: AgentId[] = [
+  "claude",
+  "codex",
+  "vibe",
+  "antigravity",
+  "opencode",
+  "gemini",
+  "copilot",
+  "cursor",
+  "amp",
+  "qwen",
+  "droid",
+  "goose",
+  "crush",
+  "aider",
+  "shell",
+];
 
 /** Status is always a coloured dot plus a text label. */
 export const STATUS: Record<SessionStatus, { label: string; color: string; text: string }> = {
@@ -45,6 +71,13 @@ export function setDefaultPermission(p: PermissionPreset) {
   } catch {
     // Storage unavailable: the choice lasts for this window only.
   }
+}
+
+/** `wanted` if the agent can run that way, else the first preset it can (its only one, for
+ *  agents like Amp that never ask). The choice itself is kept for the next agent picked. */
+export function effectivePermission(wanted: PermissionPreset, allowed: PermissionPreset[] | undefined): PermissionPreset {
+  if (!allowed || allowed.length === 0 || allowed.includes(wanted)) return wanted;
+  return allowed[0];
 }
 
 export function permissionLabel(p: PermissionPreset | null): string {

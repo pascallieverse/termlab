@@ -140,9 +140,9 @@ impl Install {
             return Some(found);
         }
         // npm's shims on Windows (`codex.cmd`) are small scripts naming the package's file.
-        let script = std::fs::read(program)
-            .ok()
-            .filter(|b| b.len() < 16 * 1024)?;
+        // Looked at only when small: a native program can be hundreds of megabytes.
+        let small = std::fs::metadata(program).is_ok_and(|m| m.len() < 16 * 1024);
+        let script = std::fs::read(program).ok().filter(|_| small)?;
         let text = String::from_utf8_lossy(&script);
         // The path is relative to the shim's folder: `"%dp0%\node_modules\…\codex.js"`
         // (cmd) or `"$basedir/node_modules/…/codex.js"` (sh, PowerShell).

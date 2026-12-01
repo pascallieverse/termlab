@@ -11,6 +11,19 @@ build prompt was out of date.
 | Codex CLI (`codex`) | 0.167.0 | yes | yes: launch, trust dialog, sandbox approval, `notify`, rollout discovery, usage |
 | Mistral Vibe (`vibe`) | 3.0.3 | yes | yes: launch, approval dialog, status |
 | Antigravity CLI (`agy`) | 1.5.6 | yes | no: not signed in on the dev machine |
+| OpenCode (`opencode`) | 1.3.3 | yes | partly (2026-11-30): launch, `--prompt`, session id from its database; no model answered (free quota used up), so no permission prompt yet |
+| Gemini CLI (`gemini`) | 0.68.0 | yes | no: flags from `--help`, session files read from disk (2026-11-30) |
+| Copilot CLI (`copilot`) | 1.0.117 | no | no: flags from `--help` of the npm package |
+| Cursor CLI (`cursor-agent`) | 2026.11.22 | no | no: flags from the release build's help |
+| Amp (`amp`) | 2026-11-30 | no | no: flags from `--help` |
+| Qwen Code (`qwen`) | 0.29.1 | no | no: flags from `--help` |
+| Droid (`droid`) | 1.23.0 | no | no: flags from `--help` |
+| Goose (`goose`) | 1.61.1 | no | no: flags from the release build's help |
+| Crush (`crush`) | 0.104.0 | no | no: flags from `--help` |
+| Aider (`aider`) | 0.86.2 | no | no: flags from its source (last release Feb 2026) |
+
+The agents not installed on the development Mac show **Unverified** in Settings › Agents
+until someone runs them; their adapters say what each flag rests on.
 
 **Differs:** the prompt asked for Gemini CLI. Google ended Gemini CLI sign-in for individual
 accounts ("This client is no longer supported for Gemini Code Assist for individuals… migrate to
@@ -213,6 +226,56 @@ Esc. The label is the description even while the row shows activity.
   repo, which hard requirement 5 rules out, so status comes from the screen heuristics.
 - API-key variables: `GEMINI_API_KEY`, `GOOGLE_API_KEY`.
 
+## OpenCode (`opencode`)
+
+Verified against opencode 1.3.3 (`--help`, its bundled code, its database, and live launches
+through Termlab on 2026-11-30).
+
+- Installed at `~/.opencode/bin/opencode` by OpenCode's own installer. It updates itself.
+- Model: `-m, --model <provider/model>`. Suggestions are the favourite and recent models in
+  `~/.local/state/opencode/model.json` (`favorite` / `recent`, `{providerID, modelID}`).
+- First message: `--prompt <text>`. Verified live: the TUI submits it straight away.
+- Resume: `-s, --session <id>`. Fork: `-s <id> --fork`.
+- **No permission flag.** `OPENCODE_PERMISSION` holds JSON that OpenCode merges over the
+  `permission` section of the user's config, for that run only. OpenCode's defaults allow
+  every tool except `.env` reads, `external_directory` (leaving the project) and `doom_loop`
+  (repeated identical calls), which ask. Permission rules are a list where the last match
+  wins, and the user's config (with this variable merged in) is appended after each agent's
+  own rules, so a key set here overrides an agent's restriction (the plan agent denies
+  `edit`). Mapping:
+  - Ask first → `{"edit":"ask","bash":"ask","webfetch":"ask"}` (in plan mode, edits ask
+    instead of being refused).
+  - Auto-edit → `{"bash":"ask","webfetch":"ask"}`.
+  - Full auto → `{"bash":"allow","webfetch":"allow","external_directory":"allow","doom_loop":"allow"}`.
+    `edit` is left alone so plan mode still refuses edits; an `edit: ask` in the user's own
+    config still asks.
+- **Storage:** SQLite, `$XDG_DATA_HOME/opencode/opencode.db` (default
+  `~/.local/share/opencode/`, on macOS too), or `OPENCODE_DB`. Termlab opens it read-only.
+  - `session`: `id` (`ses_…`), `parent_id` (set on sub-agent sessions), `directory`,
+    `title`, `time_created` / `time_updated` (ms), `time_archived`.
+  - A new session's title is the placeholder `New session - <ISO time>` until OpenCode
+    generates one; Termlab ignores the placeholder.
+  - Session id: OpenCode writes the session row when the first message is sent. Termlab takes
+    the oldest unclaimed top-level session in the folder created since the Termlab session
+    started (verified live).
+  - Sub-agents: sessions whose `parent_id` is the session's, titled
+    `<task> (@<agent> subagent)`. One is done when its newest message is a completed
+    assistant reply whose `finish` isn't `tool-calls`.
+  - Usage: every assistant message's `data` has `tokens` (`input`, `output`, `reasoning`,
+    `cache.read`, `cache.write`), `cost`, `providerID` and `modelID`. Context windows come
+    from OpenCode's models.dev cache, `~/.cache/opencode/models.json`
+    (`<provider>.models.<model>.limit.context`).
+- Status: screen heuristics. OpenCode's events are only reachable from a JS plugin, which
+  would mean adding one to the user's config. The permission dialog (read from the TUI code,
+  not yet seen live) has the header `△ Permission required` and the choices `Allow once`,
+  `Allow always`, `Reject` side by side with no selection marker, so Termlab shows Needs you
+  but no approval buttons; Esc rejects.
+- Images: Ctrl+V (`input_paste` keybind) pastes the clipboard, images included.
+- No API-key billing warning: OpenCode uses many providers, with keys from its own
+  `auth.json` as well as the environment.
+- `OPENCODE` and `OPENCODE_PID` are set inside OpenCode's own processes and are stripped
+  like the other inherited-session markers.
+
 ## What Termlab reads from Claude Code's own files and status line
 
 Read-only, verified against Claude Code 2.1.296 to 2.1.323:
@@ -345,9 +408,86 @@ What differs outside macOS, all unverified on a real machine:
 - **Linux packages.** `.deb` and `.rpm` only. An AppImage is unmounted when the app exits,
   which would take the daemon's own program away while sessions still run.
 
-## Aider
+## Gemini CLI (`gemini`)
 
-Removed at the user's request (2026-11-13). It was never installed or verified.
+Google moved free and AI Pro/Ultra use to Antigravity CLI on 2026-06-18 (see **Differs** above);
+Gemini CLI stays for Code Assist licences and `GEMINI_API_KEY`.
+
+- Termlab picks the session id: `--session-id <uuid>`, resumed with `--resume <uuid>`.
+- Presets: `--approval-mode default | auto_edit | yolo`. First message: `--prompt-interactive`
+  (`-p` would exit after answering).
+- Sessions: `~/.gemini/tmp/<slug>/chats/session-<UTC start>-<first 8 of id>.jsonl`, with the
+  project's path in `tmp/<slug>/.project_root`. Line 1 is a header (`sessionId`, `startTime`,
+  `lastUpdated`), then messages (`type`, `content: [{text}]`) and `{"$set": …}` patches. The
+  first user message is Gemini's own `<session_context>`, so the title is the first real
+  prompt (or a `summary` patch); a chat with no prompt yet (sign-in only) isn't listed.
+- Approval dialogs say `Allow execution of …?`, `Apply this change?`, and the status line
+  `Waiting for user confirmation...`.
+
+## Other agents (not installed on the development Mac)
+
+Flags were checked against each CLI's real `--help` (installed into a scratch folder, never
+signed in) or, for Aider, its source. What doesn't fit Termlab's three presets:
+
+| Agent | Ask first | Auto-edit | Full auto | First message | Resume |
+|---|---|---|---|---|---|
+| Copilot CLI | default | `--allow-tool write` | `--allow-all` | `--interactive` | `--session-id` / `--resume=<id>` |
+| Cursor CLI | default | none (not offered) | `--force` | positional | not yet (chats are SQLite in `~/.cursor/chats/`) |
+| Amp | none: it never asks | none | default (the only one offered) | stdin only (none) | not yet (threads are on Amp's service) |
+| Qwen Code | `--approval-mode default` | `auto-edit` (hyphen) | `yolo` | `--prompt-interactive` | not yet |
+| Droid | default | `--auto low` | `--auto high` | positional | not yet; no interactive model flag |
+| Goose | `GOOSE_MODE=approve` | `smart_approve` (risk-based) | `auto` (its default) | `goose run -t … -s` | not yet; model set in `goose configure` |
+| Crush | default | config rule only (not offered) | `-y` | none | not yet; no interactive model flag |
+| Aider | none: always asks for shell | default (the only one offered) | none (`--yes-always` declines shell) | none (`--message` exits) | none |
+
+Termlab refuses to start an agent with a preset it can't honour, or with a first message it
+would drop; the dialogs grey those out, and hand-offs skip agents without a first message.
+Crush runs one background server per folder, so two Crush sessions in one folder share a
+workspace. Copilot, Cursor and Droid update themselves.
+
+## Installing agents from Settings
+
+Settings › Agents lists the agents that aren't installed, each with its vendor's install
+command (`curl … | bash`, `npm install -g …`, `irm … | iex` on Windows) and website.
+**Install** runs that command in the user's login shell from the daemon, in the background
+(`InstallAgent`; the app polls `AgentInstalls` each second), with `CI=1` and
+`NONINTERACTIVE=1` and no stdin: an installer that asks a question fails, and its output says
+what to do. Then the agents are detected again. Termlab's PATH is the one captured at start,
+so detection also looks in each installer's own folder (`~/.local/bin`, `~/.amp/bin`,
+`~/.opencode/bin`, …). If the binary still isn't found, the install shows as failed with a
+note to restart Termlab. The install command runs with `pipefail` (in POSIX shells), so a
+failed `curl` piped into `bash` fails the install instead of running an empty script.
+
+### Updating and uninstalling
+
+Installed agents get **Update** and **Uninstall** there too (`UpgradeAgent`,
+`UninstallAgent`, same background runner and progress). Both follow how the copy Termlab runs
+was installed, traced from its path (`install::Origin`):
+
+| Copy | Update | Uninstall |
+| --- | --- | --- |
+| npm (`…/lib/node_modules/<pkg>`) | `npm install --global --prefix <its prefix> <pkg>@latest` | `npm uninstall --global --prefix <its prefix> <pkg>` |
+| Homebrew (`Cellar/`, `Caskroom/`) | `brew upgrade [--cask] <name>` | `brew uninstall [--cask] <name>` |
+| uv (`…uv…/tools/<name>/`) | `uv tool upgrade <name>` | `uv tool uninstall <name>` |
+| pipx (`…pipx…/venvs/<name>/`) | `pipx upgrade <name>` | `pipx uninstall <name>` |
+| A file in the home folder (vendor script) | the agent's own updater (`claude update`, `opencode upgrade`, `goose update`, `agy update`, `amp update`, `cursor-agent update`), else the install command again | `rm` the file (and the file a link points to); a link into `~/.local/share/<binary>/` removes that folder (Claude Code's `versions`) |
+| Anything else (outside home) | not offered | not offered |
+
+The prefix matters: a machine can have several npm prefixes (Flock's, `~/.local`), and plain
+`npm -g` only reaches the current one. Uninstall is refused while a session runs the agent (it
+couldn't be resumed), and never touches the agent's settings or history.
+
+**Whether an update is out** (`CheckAgentUpdates`) is asked online when Settings › Agents
+opens, at most every six hours (Check again forces it), with `curl` (8 s limit) and only the
+package name sent: npm's registry (`/latest`; also for Claude Code, whose native builds share
+the npm version), PyPI (Vibe, Aider) or GitHub releases (Goose). A Homebrew copy is compared
+with `brew info` instead, since npm can be ahead of the formula. Cursor CLI and Antigravity
+publish nowhere Termlab can ask: no "Update to …" for them, but Update in their panel runs
+their updater. If an update succeeds and the version is still behind (an updater on a slower
+channel than the registry), that version isn't offered again.
+
+Aider was removed on 2026-11-13 at the user's request and added back on 2026-11-30 with this
+list.
 
 ## Environment
 

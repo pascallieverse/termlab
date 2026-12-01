@@ -25,7 +25,9 @@ import {
   onDaemonStatus,
   onResync,
   type AgentId,
+  type AgentAction,
   type AgentInfo,
+  type AgentInstall,
   type DaemonStatus,
   type Folder,
   type Label,
@@ -169,6 +171,12 @@ interface Store {
   restartSession(id: string, update?: boolean): Promise<void>;
   addFolder(path: string): Promise<Folder | undefined>;
   refreshAgents(): Promise<void>;
+  /** Agent installs, updates and uninstalls started from Settings since the background
+   *  service started, the latest per agent. */
+  installs: Partial<Record<AgentId, AgentInstall>>;
+  agentAction(agent: AgentId, action: AgentAction): Promise<void>;
+  /** Looks online for newer agent versions (`force`: now, and looks for agents again). */
+  checkAgentUpdates(force: boolean): Promise<void>;
   folderOf(s: Session): Folder | undefined;
 }
 
@@ -319,6 +327,69 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (a) setAgents(a);
   }, [run]);
 
+  // Installs run in the background service and outlive Settings: they're followed here, so
+  // the agent shows up (and a toast says so) wherever the user is when one finishes.
+  const [installs, setInstalls] = useState<Partial<Record<AgentId, AgentInstall>>>({});
+  const installsRef = useRef(installs);
+  const trackInstalls = useCallback(
+    (list: AgentInstall[]) => {
+      const before = installsRef.current;
+      const next = { ...before };
+      let changed = false;
+      let refresh = false;
+      for (const i of list) {
+        const prev = before[i.agent];
+        if (prev && prev.state === i.state && prev.output === i.output && prev.startedAt === i.startedAt) continue;
+        next[i.agent] = i;
+        changed = true;
+        const name = AGENTS[i.agent]?.name ?? i.agent;
+        // Done, and not known as done yet (also when it finished while nobody was looking):
+        // the service has looked again, so fetch the agent list as it is now.
+        if (i.state === "done" && (prev?.state !== "done" || prev.startedAt !== i.startedAt)) {
+          refresh = true;
+          if (prev?.state === "running") {
+            toast(
+              i.action === "uninstall" ? `${name} is uninstalled` : i.action === "update" ? `${name} is updated` : `${name} is installed`,
+              "info",
+            );
+          }
+        }
+        if (i.state === "failed" && prev?.state === "running") {
+          const what = i.action === "uninstall" ? "uninstall" : i.action === "update" ? "update" : "install";
+          toast(`${name} didn't ${what}. Settings › Agents shows what happened.`);
+        }
+      }
+      if (!changed) return;
+      installsRef.current = next;
+      setInstalls(next);
+      if (refresh) void refreshAgents();
+    },
+    [refreshAgents, toast],
+  );
+  const installRunning = Object.values(installs).some((i) => i?.state === "running");
+  useEffect(() => {
+    if (!installRunning) return;
+    const t = setInterval(() => void api.agentInstalls().then(trackInstalls, () => {}), 1000);
+    return () => clearInterval(t);
+  }, [installRunning, trackInstalls]);
+  const agentAction = useCallback(
+    async (agent: AgentId, action: AgentAction) => {
+      const call = { install: api.installAgent, update: api.upgradeAgent, uninstall: api.uninstallAgent }[action];
+      const started = await run(() => call(agent));
+      if (started) trackInstalls([started]);
+    },
+    [run, trackInstalls],
+  );
+  const checkAgentUpdates = useCallback(
+    async (force: boolean) => {
+      // An older background service can't look online: it can still look for agents.
+      let a = await api.checkAgentUpdates(force).catch(() => undefined);
+      if (!a && force) a = await api.refreshAgents().catch(() => undefined);
+      if (a) setAgents(a);
+    },
+    [],
+  );
+
   // Notifications: Needs you (unless you're looking at it), and finishes while unfocused.
   const maybeNotify = useCallback(async (s: Session, prev: Session["status"] | undefined) => {
     if (s.onHold || !s.notify || prev === s.status || prev === undefined) return;
@@ -375,6 +446,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       onResync(() => {
         void reload().catch(() => {});
         void api.agents().then(setAgents, () => {});
+        void api.agentInstalls().then(trackInstalls, () => {});
       }),
       onDaemonStatus(setDaemon),
       getCurrentWindow().onFocusChanged(({ payload }) => {
@@ -396,10 +468,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (s.connected) {
         void reload().catch(() => {});
         void api.agents().then(setAgents, () => {});
+        void api.agentInstalls().then(trackInstalls, () => {});
       }
     });
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, [reload, maybeNotify, updatePanes, setTabFor, toast]);
+  }, [reload, maybeNotify, updatePanes, setTabFor, toast, trackInstalls]);
 
   // Dock badge: sessions waiting on you.
   const { dockBadge } = usePrefs();
@@ -611,6 +684,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     addFolder,
     refreshAgents,
+    installs,
+    agentAction,
+    checkAgentUpdates,
     folderOf: (s) => folders.find((f) => f.id === s.folderId),
   };
 

@@ -97,6 +97,16 @@ string_enum!(
         Codex => "codex",
         Vibe => "vibe",
         Antigravity => "antigravity",
+        Opencode => "opencode",
+        Gemini => "gemini",
+        Copilot => "copilot",
+        Cursor => "cursor",
+        Amp => "amp",
+        Qwen => "qwen",
+        Droid => "droid",
+        Goose => "goose",
+        Crush => "crush",
+        Aider => "aider",
         Shell => "shell",
     }
 );
@@ -108,6 +118,16 @@ impl AgentId {
             AgentId::Codex => "Codex",
             AgentId::Vibe => "Mistral Vibe",
             AgentId::Antigravity => "Antigravity",
+            AgentId::Opencode => "OpenCode",
+            AgentId::Gemini => "Gemini CLI",
+            AgentId::Copilot => "Copilot CLI",
+            AgentId::Cursor => "Cursor CLI",
+            AgentId::Amp => "Amp",
+            AgentId::Qwen => "Qwen Code",
+            AgentId::Droid => "Droid",
+            AgentId::Goose => "Goose",
+            AgentId::Crush => "Crush",
+            AgentId::Aider => "Aider",
             AgentId::Shell => "Terminal",
         }
     }
@@ -166,6 +186,17 @@ string_enum!(
         FullAuto => "full_auto",
     }
 );
+
+impl PermissionPreset {
+    /// As the app names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            PermissionPreset::AskFirst => "Ask first",
+            PermissionPreset::AutoEdit => "Auto-edit",
+            PermissionPreset::FullAuto => "Full auto",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

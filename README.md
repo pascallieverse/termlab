@@ -4,7 +4,7 @@
 
 # Termlab
 
-**A desktop session manager for AI coding agents: run Claude Code, Codex CLI, Mistral Vibe and Antigravity CLI side by side, and see at a glance which one needs you.**
+**A desktop session manager for AI coding agents: run Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode and more side by side, and see at a glance which one needs you.**
 
 A GUI for running several Claude Code and Codex sessions in parallel, for macOS, Linux and
 Windows. With the self-hosted [Termlab Server](#termlab-server-remote-access-from-your-phone), you can
@@ -44,8 +44,24 @@ Supported agents:
 | [Codex CLI](https://github.com/openai/codex) | `codex` | ✓ | ✓ | ✓ |
 | Mistral Vibe | `vibe` | | | |
 | Antigravity CLI | `agy` | ✓ | | |
+| [OpenCode](https://opencode.ai) | `opencode` | ✓ | ✓ | |
+| [Gemini CLI](https://geminicli.com) | `gemini` | ✓ | | |
+| [Copilot CLI](https://github.com/features/copilot/cli) | `copilot` | ✓ | | |
+| [Cursor CLI](https://cursor.com/cli) | `cursor-agent` | | | |
+| [Amp](https://ampcode.com) | `amp` | | | |
+| [Qwen Code](https://github.com/QwenLM/qwen-code) | `qwen` | | | |
+| [Droid](https://factory.ai) | `droid` | | | |
+| [Goose](https://github.com/aaif-goose/goose) | `goose` | | | |
+| [Crush](https://github.com/charmbracelet/crush) | `crush` | | | |
+| [Aider](https://aider.chat) | `aider` | | | |
 
-Agents without hooks get their status from the terminal screen instead.
+Agents without hooks get their status from the terminal screen instead. Only installed agents
+are offered for new sessions; **Settings › Agents** lists the others with an **Install** button
+that runs the vendor's own installer, and offers **Update** (when a newer version is out) and
+**Uninstall** for installed ones, the way each was installed (npm, Homebrew, uv, or the
+vendor's own updater). Some agents can't run every way: Amp never asks before
+running tools (Full auto only), Aider always asks before shell commands (Auto-edit only), and
+Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
 
 ## Features
 
@@ -115,8 +131,8 @@ Get the latest version from the [**Releases page**](https://github.com/pascallie
 Intel Macs are not supported. Only the macOS build has been run on a real machine so far: the
 Linux and Windows builds compile and are packaged, but are untested.
 
-You also need at least one of the agents installed and signed in (`claude`, `codex`, `vibe`
-or `agy`). Termlab finds them on your `PATH` and uses their own login: it never asks for your
+You also need at least one of the agents installed and signed in (`claude`, `codex`, `vibe`,
+`agy` or `opencode`). Termlab finds them on your `PATH` and uses their own login: it never asks for your
 API keys or subscription credentials.
 
 > [!NOTE]

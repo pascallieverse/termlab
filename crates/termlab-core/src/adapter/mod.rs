@@ -2,9 +2,19 @@
 //!
 //! Every flag used here was checked against the installed CLI's `--help`.
 
+mod aider;
+mod amp;
 mod antigravity;
 mod claude;
 mod codex;
+mod copilot;
+mod crush;
+mod cursor;
+mod droid;
+mod gemini;
+mod goose;
+mod opencode;
+mod qwen;
 mod shell;
 mod vibe;
 
@@ -15,6 +25,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::install::Release;
+
+pub use aider::AiderAdapter;
+pub use amp::AmpAdapter;
 pub use antigravity::AntigravityAdapter;
 pub use claude::{
     AgentPanel, ClaudeAdapter, claude_agent_panel, claude_panel_label_matches, claude_plan_windows,
@@ -23,6 +37,14 @@ pub use claude::{
     claude_user_status_line, encode_claude_path,
 };
 pub use codex::{CodexAdapter, codex_find_new_rollout, codex_plan_usage, codex_rollout_path};
+pub use copilot::CopilotAdapter;
+pub use crush::CrushAdapter;
+pub use cursor::CursorAdapter;
+pub use droid::DroidAdapter;
+pub use gemini::GeminiAdapter;
+pub use goose::GooseAdapter;
+pub use opencode::OpencodeAdapter;
+pub use qwen::QwenAdapter;
 pub use shell::ShellAdapter;
 pub use vibe::VibeAdapter;
 
@@ -30,7 +52,9 @@ pub(crate) use claude::user_prompt_text as claude_user_prompt;
 pub(crate) use codex::parse_rfc3339_ms;
 
 use crate::env::UserEnv;
-use crate::model::{AgentId, Billing, Millis, PermissionPreset, SessionId, SubAgent, UsageWindow};
+use crate::model::{
+    AgentId, Billing, Millis, PermissionPreset, SessionId, SubAgent, Usage, UsageWindow,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +83,54 @@ pub struct AgentInfo {
     pub hooks: bool,
     /// False when the flags couldn't be checked against an installed CLI.
     pub verified: bool,
+    /// How to install it, for Settings › Agents.
+    pub install: Option<InstallHint>,
+    /// The permission presets it can honour; the others aren't offered.
+    pub permissions: Vec<PermissionPreset>,
+    /// Whether it can start with a first message (a hand-off's brief).
+    pub initial_prompt: bool,
+    /// A newer version than the installed one, once Settings has checked.
+    pub update_available: Option<String>,
+    /// What Update runs for the installed copy; `None` when Termlab can't update it.
+    pub update_command: Option<String>,
+    /// What Uninstall runs; `None` for a copy Termlab doesn't know how to remove.
+    pub uninstall_command: Option<String>,
+}
+
+/// How an agent's CLI is installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallHint {
+    /// The vendor's install command for this platform, run in the user's login shell.
+    /// `None` where it has none (the website says what to do instead).
+    pub command: Option<String>,
+    /// The agent's homepage or install guide.
+    pub url: String,
+}
+
+/// An agent's install command per platform, and where its installer puts the binary.
+pub struct Installer {
+    pub unix: Option<&'static str>,
+    pub windows: Option<&'static str>,
+    pub url: &'static str,
+    /// Folders (relative to the home folder) the installer puts the binary in. They're
+    /// searched when it isn't on the PATH Termlab captured at start, which a fresh install
+    /// can't have added yet.
+    pub dirs: &'static [&'static str],
+}
+
+impl Installer {
+    pub(crate) fn hint(&self) -> InstallHint {
+        InstallHint {
+            command: (if cfg!(windows) {
+                self.windows
+            } else {
+                self.unix
+            })
+            .map(String::from),
+            url: self.url.into(),
+        }
+    }
 }
 
 /// Where Termlab's hook forwarder lives, for adapters that support hooks.
@@ -94,7 +166,7 @@ impl LaunchRequest {
             .filter(|m| !m.is_empty())
     }
 
-    fn first_message(&self) -> Option<&str> {
+    pub(crate) fn first_message(&self) -> Option<&str> {
         self.first_message
             .as_deref()
             .filter(|m| !m.trim().is_empty())
@@ -213,7 +285,15 @@ pub trait AgentAdapter: Send + Sync {
     fn api_key_vars(&self) -> &'static [&'static str];
 
     fn detect(&self, env: &UserEnv) -> Option<Installed> {
-        let path = env.which(self.binary_name())?;
+        let path = env.which(self.binary_name()).or_else(|| {
+            let home = home(env)?;
+            let file = format!("{}{}", self.binary_name(), std::env::consts::EXE_SUFFIX);
+            self.install()?
+                .dirs
+                .iter()
+                .map(|d| home.join(d).join(&file))
+                .find(|p| p.is_file())
+        })?;
         let version = run_capture(&path, &["--version"], env).and_then(|o| parse_version(&o));
         let login_billing = self.login_billing(&path, env);
         Some(Installed {
@@ -247,7 +327,43 @@ pub trait AgentAdapter: Send + Sync {
             can_fork: self.can_fork(),
             hooks: self.hooks(),
             verified: self.verified(),
+            install: self.install().map(|i| i.hint()),
+            permissions: self.permission_presets().to_vec(),
+            initial_prompt: self.initial_prompt(),
+            update_available: None,
+            update_command: None,
+            uninstall_command: None,
         }
+    }
+
+    /// Where new versions are published, to tell whether an update is out.
+    fn release(&self) -> Option<Release> {
+        None
+    }
+
+    /// The agent's own updater (`claude update`), for a copy its installer put in place.
+    fn self_update(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    /// The permission presets this agent can honour. Starting it with another is refused:
+    /// "Ask first" on an agent that never asks would quietly run everything.
+    fn permission_presets(&self) -> &'static [PermissionPreset] {
+        &[
+            PermissionPreset::AskFirst,
+            PermissionPreset::AutoEdit,
+            PermissionPreset::FullAuto,
+        ]
+    }
+
+    /// Whether `launch` passes a first message on (else it would be dropped).
+    fn initial_prompt(&self) -> bool {
+        true
+    }
+
+    /// How the CLI is installed; `None` for what Termlab doesn't offer to install.
+    fn install(&self) -> Option<Installer> {
+        None
     }
 
     fn model_flag(&self) -> bool {
@@ -342,6 +458,12 @@ pub trait AgentAdapter: Send + Sync {
         Vec::new()
     }
 
+    /// Context and token use of a conversation, for agents that keep it somewhere other
+    /// than a transcript file Termlab reads itself (OpenCode's database).
+    fn usage(&self, _agent_session_id: &str, _env: &UserEnv) -> Option<Usage> {
+        None
+    }
+
     /// How to keep the plan's limits current for this agent, if it can report them.
     fn plan_usage_poll(&self) -> Option<PlanPoll> {
         None
@@ -402,6 +524,16 @@ pub fn all_adapters() -> Vec<Box<dyn AgentAdapter>> {
         Box::new(CodexAdapter),
         Box::new(VibeAdapter),
         Box::new(AntigravityAdapter),
+        Box::new(OpencodeAdapter),
+        Box::new(GeminiAdapter),
+        Box::new(CopilotAdapter),
+        Box::new(CursorAdapter),
+        Box::new(AmpAdapter),
+        Box::new(QwenAdapter),
+        Box::new(DroidAdapter),
+        Box::new(GooseAdapter),
+        Box::new(CrushAdapter),
+        Box::new(AiderAdapter),
         Box::new(ShellAdapter),
     ]
 }
@@ -612,5 +744,53 @@ mod tests {
     fn one_line_titles() {
         assert_eq!(one_line("fix\n  the   tests", 80), "fix the tests");
         assert_eq!(one_line("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn every_agent_can_be_installed_and_started_some_way() {
+        let env = UserEnv::from_vars([("PATH", "/nonexistent")]);
+        for a in all_adapters() {
+            let info = a.info(&env, None);
+            assert!(!info.permissions.is_empty(), "{}", info.name);
+            if a.id() == AgentId::Shell {
+                assert!(info.install.is_none());
+                continue;
+            }
+            let install = info
+                .install
+                .unwrap_or_else(|| panic!("{} has no install", info.name));
+            assert!(install.url.starts_with("https://"), "{}", info.name);
+            assert!(
+                install.command.is_some() || cfg!(windows),
+                "{} has no install command",
+                info.name
+            );
+        }
+        // Agents that can't honour a preset don't claim it.
+        let amp = AmpAdapter.info(&env, None);
+        assert_eq!(amp.permissions, [PermissionPreset::FullAuto]);
+        assert!(!amp.initial_prompt);
+        assert_eq!(
+            AiderAdapter.info(&env, None).permissions,
+            [PermissionPreset::AutoEdit]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_a_fresh_install_in_its_installers_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let env = UserEnv::from_vars([
+            ("HOME", home.path().to_str().unwrap()),
+            ("PATH", "/nonexistent"),
+        ]);
+        assert!(AmpAdapter.detect(&env).is_none());
+        let bin = home.path().join(".amp/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("amp"), "#!/bin/sh\necho 0.0.1796048490\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(bin.join("amp"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let found = AmpAdapter.detect(&env).expect("found in ~/.amp/bin");
+        assert_eq!(found.path, bin.join("amp"));
     }
 }

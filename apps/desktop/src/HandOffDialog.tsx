@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type AgentId, type PermissionPreset } from "./api";
-import { AGENTS, PERMISSIONS, defaultPermission } from "./agents";
+import { AGENTS, PERMISSIONS, defaultPermission, effectivePermission } from "./agents";
 import { Dialog } from "./Dialog";
 import { useStore } from "./store";
 import { Icon, Monogram } from "./ui";
@@ -11,7 +11,8 @@ export function HandOffDialog() {
   const store = useStore();
   const source = store.sessions.find((s) => s.id === store.handOffFor);
   // Hand-offs go to agents; a plain terminal can't take a brief.
-  const targets = (store.agents ?? []).filter((a) => a.agent !== "shell");
+  // Only agents that can start with the brief as their first message.
+  const targets = (store.agents ?? []).filter((a) => a.agent !== "shell" && a.initialPrompt);
   const installed = targets.filter((a) => a.installed);
   const [agent, setAgent] = useState<AgentId | null>(
     installed.find((a) => a.agent !== source?.agent)?.agent ?? installed[0]?.agent ?? null,
@@ -20,6 +21,8 @@ export function HandOffDialog() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const close = () => store.setHandOffFor(null);
+  const info = installed.find((a) => a.agent === agent);
+  const effective = effectivePermission(permission, info?.permissions);
 
   useEffect(() => {
     if (!source) return;
@@ -31,7 +34,7 @@ export function HandOffDialog() {
   async function start() {
     if (!agent || !source) return;
     setBusy(true);
-    const s = await store.run(() => api.handOff(source.id, agent, permission, null));
+    const s = await store.run(() => api.handOff(source.id, agent, effective, null));
     setBusy(false);
     if (s) {
       close();
@@ -56,17 +59,18 @@ export function HandOffDialog() {
         <fieldset className="field">
           <legend className="label">Agent</legend>
           <div className="agent-cards">
-            {targets.map((a) => (
+            {installed.map((a) => (
               <button
                 key={a.agent}
                 className={`agent-card${agent === a.agent ? " on" : ""}`}
                 aria-pressed={agent === a.agent}
-                disabled={!a.installed}
                 onClick={() => setAgent(a.agent)}
               >
                 <Monogram agent={a.agent} size={32} />
-                <span className="agent-card-name">{a.name}</span>
-                {!a.installed && <span className="faint small">Not installed</span>}
+                <span className="agent-card-text">
+                  <span className="agent-card-name">{a.name}</span>
+                  <span className="mono faint small">{a.binary}</span>
+                </span>
               </button>
             ))}
           </div>
@@ -77,8 +81,10 @@ export function HandOffDialog() {
             {PERMISSIONS.map((p) => (
               <button
                 key={p.key}
-                className={`perm-card${permission === p.key ? " on" : ""}`}
-                aria-pressed={permission === p.key}
+                className={`perm-card${effective === p.key ? " on" : ""}`}
+                aria-pressed={effective === p.key}
+                disabled={!!info && !info.permissions.includes(p.key)}
+                title={info && !info.permissions.includes(p.key) ? `${info.name} can't run this way` : undefined}
                 onClick={() => setPermission(p.key)}
               >
                 <span className="perm-label">{p.label}</span>

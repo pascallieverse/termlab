@@ -3,7 +3,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
-import type { AgentInfo, Folder, LabelBook, Session } from "./api";
+import type { AgentId, AgentInfo, AgentInstall, Folder, LabelBook, Session } from "./api";
 
 const now = Date.now();
 const min = 60_000;
@@ -111,11 +111,18 @@ const sessions: Session[] = [
   }),
 ];
 
+const mockInstalls: Partial<Record<AgentId, AgentInstall>> = {};
+
 const agents: AgentInfo[] = [
-  { agent: "claude", name: "Claude Code", binary: "claude", installed: { agent: "claude", path: "/Users/demo/.local/bin/claude", version: "2.1.322", loginBilling: "subscription" }, modelFlag: true, modelSuggestions: ["opus", "sonnet", "haiku", "fable"], canResume: true, canFork: true, hooks: true, verified: true },
-  { agent: "codex", name: "Codex", binary: "codex", installed: { agent: "codex", path: "/Users/demo/.local/bin/codex", version: "0.167.0", loginBilling: "subscription" }, modelFlag: true, modelSuggestions: ["gpt-6.1-sol", "gpt-6-astra"], canResume: true, canFork: true, hooks: true, verified: true },
-  { agent: "vibe", name: "Mistral Vibe", binary: "vibe", installed: { agent: "vibe", path: "/Users/demo/.local/bin/vibe", version: "3.0.3", loginBilling: "unknown" }, modelFlag: false, modelSuggestions: [], canResume: false, canFork: false, hooks: false, verified: true },
-  { agent: "antigravity", name: "Antigravity", binary: "agy", installed: { agent: "antigravity", path: "/Users/demo/.local/bin/agy", version: "1.5.6", loginBilling: "unknown" }, modelFlag: true, modelSuggestions: [], canResume: true, canFork: false, hooks: false, verified: true },
+  { agent: "claude", name: "Claude Code", binary: "claude", installed: { agent: "claude", path: "/Users/demo/.local/bin/claude", version: "2.1.322", loginBilling: "subscription" }, modelFlag: true, modelSuggestions: ["opus", "sonnet", "haiku", "fable"], canResume: true, canFork: true, hooks: true, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: null, updateCommand: "/Users/demo/.local/bin/claude update", uninstallCommand: "rm -f /Users/demo/.local/bin/claude && rm -rf /Users/demo/.local/share/claude" },
+  { agent: "codex", name: "Codex", binary: "codex", installed: { agent: "codex", path: "/Users/demo/.local/bin/codex", version: "0.167.0", loginBilling: "subscription" }, modelFlag: true, modelSuggestions: ["gpt-6.1-sol", "gpt-6-astra"], canResume: true, canFork: true, hooks: true, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: "0.172.0", updateCommand: "npm install --global --prefix /Users/demo/.local @openai/codex@latest", uninstallCommand: "npm uninstall --global --prefix /Users/demo/.local @openai/codex" },
+  { agent: "vibe", name: "Mistral Vibe", binary: "vibe", installed: { agent: "vibe", path: "/Users/demo/.local/bin/vibe", version: "3.0.3", loginBilling: "unknown" }, modelFlag: false, modelSuggestions: [], canResume: false, canFork: false, hooks: false, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: "3.2.0", updateCommand: "uv tool upgrade mistral-vibe", uninstallCommand: "uv tool uninstall mistral-vibe" },
+  { agent: "antigravity", name: "Antigravity", binary: "agy", installed: { agent: "antigravity", path: "/Users/demo/.local/bin/agy", version: "1.5.6", loginBilling: "unknown" }, modelFlag: true, modelSuggestions: [], canResume: true, canFork: false, hooks: false, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: null, updateCommand: null, uninstallCommand: null },
+  { agent: "opencode", name: "OpenCode", binary: "opencode", installed: { agent: "opencode", path: "/Users/demo/.opencode/bin/opencode", version: "1.3.3", loginBilling: "unknown" }, modelFlag: true, modelSuggestions: ["anthropic/claude-sonnet-5", "openai/gpt-6-sol"], canResume: true, canFork: true, hooks: false, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: "1.19.6", updateCommand: "/Users/demo/.opencode/bin/opencode upgrade", uninstallCommand: "rm -f /Users/demo/.opencode/bin/opencode" },
+  { agent: "crush", name: "Crush", binary: "crush", installed: { agent: "crush", path: "/Users/demo/Library/Application Support/Flock/node-global/current/bin/crush", version: "0.104.0", loginBilling: "unknown" }, modelFlag: true, modelSuggestions: [], canResume: false, canFork: false, hooks: false, verified: false, install: null, permissions: ["ask_first", "full_auto"], initialPrompt: true, updateAvailable: null, updateCommand: "npm install --global --prefix '/Users/demo/Library/Application Support/Flock/node-global/22' @charmland/crush@latest", uninstallCommand: "npm uninstall --global --prefix '/Users/demo/Library/Application Support/Flock/node-global/22' @charmland/crush" },
+  { agent: "gemini", name: "Gemini CLI", binary: "gemini", installed: null, modelFlag: true, modelSuggestions: [], canResume: true, canFork: false, hooks: false, verified: true, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, install: { command: "npm install -g @google/gemini-cli", url: "https://github.com/google-gemini/gemini-cli" }, updateAvailable: null, updateCommand: null, uninstallCommand: null },
+  { agent: "copilot", name: "Copilot CLI", binary: "copilot", installed: null, modelFlag: true, modelSuggestions: [], canResume: true, canFork: false, hooks: false, verified: false, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, install: { command: "curl -fsSL https://gh.io/copilot-install | bash", url: "https://github.com/features/copilot/cli" }, updateAvailable: null, updateCommand: null, uninstallCommand: null },
+  { agent: "aider", name: "Aider", binary: "aider", installed: null, modelFlag: true, modelSuggestions: [], canResume: false, canFork: false, hooks: false, verified: false, permissions: ["auto_edit"], initialPrompt: false, install: { command: "curl -LsSf https://aider.chat/install.sh | sh", url: "https://aider.chat" }, updateAvailable: null, updateCommand: null, uninstallCommand: null },
 ];
 
 const DIFF = `diff --git a/src/billing/retry.ts b/src/billing/retry.ts
@@ -278,6 +285,68 @@ export function install() {
           return req.method === "restart" ? { ...session } : null;
         }
         case "agents": case "refreshAgents": return agents;
+        // A pretend install: Gemini succeeds after a few seconds, anything else fails.
+        case "installAgent": {
+          const agent = req.params?.agent as AgentId;
+          const info = agents.find((a) => a.agent === agent)!;
+          const run: AgentInstall = { agent, action: "install", command: info.install!.command!, state: "running", output: "", startedAt: Date.now(), finishedAt: null };
+          mockInstalls[agent] = run;
+          let step = 0;
+          const tick = setInterval(() => {
+            step += 1;
+            const r = mockInstalls[agent]!;
+            // Gemini's is npm: silent until it's done.
+            if (agent !== "gemini") r.output += `fetching packages… ${step * 25}%\n`;
+            if (step < 4) return;
+            clearInterval(tick);
+            if (agent === "gemini") {
+              r.state = "done";
+              r.output += "added 1 package in 3s\n";
+              info.installed = { agent, path: "/Users/demo/.local/bin/gemini", version: "0.68.0", loginBilling: "unknown" };
+              info.updateCommand = "npm install --global --prefix /Users/demo/.local @google/gemini-cli@latest";
+              info.uninstallCommand = "npm uninstall --global --prefix /Users/demo/.local @google/gemini-cli";
+            } else {
+              r.state = "failed";
+              r.output += "npm ERR! code EACCES\nnpm ERR! permission denied, mkdir '/usr/local/lib/node_modules'\n";
+            }
+            r.finishedAt = Date.now();
+          }, 700);
+          return { ...run };
+        }
+        case "checkAgentUpdates": return agents;
+        // A pretend update (OpenCode, Vibe: works) or uninstall (works; Codex's fails).
+        case "upgradeAgent": case "uninstallAgent": {
+          const agent = req.params?.agent as AgentId;
+          const info = agents.find((a) => a.agent === agent)!;
+          const uninstall = req.method === "uninstallAgent";
+          const run: AgentInstall = {
+            agent, action: uninstall ? "uninstall" : "update",
+            command: (uninstall ? info.uninstallCommand : info.updateCommand)!,
+            state: "running", output: "", startedAt: Date.now(), finishedAt: null,
+          };
+          mockInstalls[agent] = run;
+          setTimeout(() => {
+            const r = mockInstalls[agent]!;
+            if (uninstall && agent === "codex") {
+              r.state = "failed";
+              r.output = "npm ERR! code EACCES\nnpm ERR! permission denied, rmdir '/Users/demo/.local/lib/node_modules/@openai/codex'\n";
+            } else if (uninstall) {
+              r.state = "done";
+              r.output = "removed\n";
+              info.installed = null;
+              info.updateAvailable = info.updateCommand = info.uninstallCommand = null;
+              info.install ??= { command: `npm install -g ${info.binary}`, url: "https://example.com" };
+            } else {
+              r.state = "done";
+              r.output = `updated to ${info.updateAvailable ?? "the newest version"}\n`;
+              if (info.installed && info.updateAvailable) info.installed.version = info.updateAvailable;
+              info.updateAvailable = null;
+            }
+            r.finishedAt = Date.now();
+          }, 2500);
+          return { ...run };
+        }
+        case "agentInstalls": return Object.values(mockInstalls).map((r) => ({ ...r }));
         case "planUsage": case "refreshPlanUsage": return [
           {
             agent: "claude", connected: true, plan: "max", note: null,

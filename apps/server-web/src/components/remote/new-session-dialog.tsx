@@ -3,7 +3,7 @@ import { Monogram } from '@/components/el/agent';
 import { Dialog } from '@/components/el/dialog';
 import { atLeast, relativeTime } from '@/lib/format';
 import { useLive } from '@/live/LiveProvider';
-import type { PermissionPreset } from '@/types';
+import { effectivePermission, type PermissionPreset } from '@/types';
 
 // Termlab's New session dialog (apps/desktop/src/NewSessionDialog.tsx and FolderPicker.tsx),
 // for one of your computers: Termlab starts the session, so the app shows it at once too.
@@ -16,7 +16,23 @@ const PERMISSIONS: { key: PermissionPreset; label: string; desc: string }[] = [
 ];
 
 /** The command each agent runs, under its name on the cards (the desktop shows the same). */
-const BINARY: Record<string, string> = { claude: 'claude', codex: 'codex', vibe: 'vibe', antigravity: 'agy', shell: 'shell' };
+const BINARY: Record<string, string> = {
+    claude: 'claude',
+    codex: 'codex',
+    vibe: 'vibe',
+    antigravity: 'agy',
+    opencode: 'opencode',
+    gemini: 'gemini',
+    copilot: 'copilot',
+    cursor: 'cursor-agent',
+    amp: 'amp',
+    qwen: 'qwen',
+    droid: 'droid',
+    goose: 'goose',
+    crush: 'crush',
+    aider: 'aider',
+    shell: 'shell',
+};
 
 const CUSTOM = '__custom__';
 /** The folder list gets a filter from this many folders, as in the app. */
@@ -94,6 +110,7 @@ export function NewSessionDialog({
 
     const mp = machineId !== null ? live.projects[machineId] : undefined;
     const info = mp?.agents.find((a) => a.agent === agent);
+    const effective = effectivePermission(permission, info);
     const machine = live.machines.find((m) => m.id === machineId);
     const shell = agent === 'shell';
     const model = modelChoice === CUSTOM ? customModel.trim() : modelChoice;
@@ -115,7 +132,7 @@ export function NewSessionDialog({
             const id = await live.startSession(machineId, {
                 folder_id: folderId,
                 agent,
-                permission,
+                permission: effective,
                 model: info?.model_flag && model ? model : null,
                 notify: notify && !shell,
             });
@@ -214,8 +231,10 @@ export function NewSessionDialog({
                                     onClick={() => setAgent(a.agent)}
                                 >
                                     <Monogram agent={a.agent} size={32} />
-                                    <span className="ns-agent-name">{a.name}</span>
-                                    <span className="font-mono text-xs text-faint">{BINARY[a.agent] ?? a.agent}</span>
+                                    <span className="ns-agent-text">
+                                        <span className="ns-agent-name">{a.name}</span>
+                                        <span className="font-mono text-xs text-faint">{BINARY[a.agent] ?? a.agent}</span>
+                                    </span>
                                 </button>
                             ))}
                         </div>
@@ -278,8 +297,10 @@ export function NewSessionDialog({
                                     <button
                                         key={p.key}
                                         type="button"
-                                        className={`ns-perm-card${permission === p.key ? ' on' : ''}`}
-                                        aria-pressed={permission === p.key}
+                                        className={`ns-perm-card${effective === p.key ? ' on' : ''}`}
+                                        aria-pressed={effective === p.key}
+                                        disabled={!!info?.permissions && !info.permissions.includes(p.key)}
+                                        title={info?.permissions && !info.permissions.includes(p.key) ? `${info.name} can't run this way` : undefined}
                                         onClick={() => setPermission(p.key)}
                                     >
                                         <span className="ns-perm-label">{p.label}</span>

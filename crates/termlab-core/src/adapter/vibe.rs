@@ -199,6 +199,19 @@ impl AgentAdapter for VibeAdapter {
         "vibe"
     }
 
+    fn install(&self) -> Option<super::Installer> {
+        Some(super::Installer {
+            unix: Some("curl -LsSf https://mistral.ai/vibe/install.sh | bash"),
+            windows: Some("uv tool install mistral-vibe"),
+            url: "https://docs.mistral.ai/vibe/code/overview",
+            dirs: &[".local/bin"],
+        })
+    }
+
+    fn release(&self) -> Option<super::Release> {
+        Some(super::Release::PyPi("mistral-vibe"))
+    }
+
     fn api_key_vars(&self) -> &'static [&'static str] {
         &["MISTRAL_API_KEY"]
     }

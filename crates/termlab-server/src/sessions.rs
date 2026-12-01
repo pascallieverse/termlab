@@ -454,6 +454,14 @@ pub fn set_projects(app: &AppRef, machine_id: i64, msg: &Value) -> Value {
                         "name": s(&a["name"], 60)?,
                         "model_flag": a["model_flag"].as_bool().unwrap_or(false),
                         "models": a["models"].as_array().map(|m| m.iter().take(20).filter_map(|x| s(x, 100)).collect::<Vec<_>>()).unwrap_or_default(),
+                        // Missing from older machines: everything, as before.
+                        "permissions": a["permissions"].as_array().map(|l| {
+                            l.iter()
+                                .filter_map(|x| x.as_str())
+                                .filter(|x| matches!(*x, "ask_first" | "auto_edit" | "full_auto"))
+                                .collect::<Vec<_>>()
+                        }).unwrap_or_else(|| vec!["ask_first", "auto_edit", "full_auto"]),
+                        "initial_prompt": a["initial_prompt"].as_bool().unwrap_or(true),
                     }))
                 })
                 .collect()

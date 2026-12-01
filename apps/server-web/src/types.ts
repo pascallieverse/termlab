@@ -69,7 +69,23 @@ export type MachineScreen = {
 export type Project = { id: number; name: string; path: string; order: number };
 
 /** An agent installed on a machine, that sessions can be started with. */
-export type AgentChoice = { agent: string; name: string; model_flag: boolean; models: string[] };
+export type AgentChoice = {
+    agent: string;
+    name: string;
+    model_flag: boolean;
+    models: string[];
+    /** The presets the agent can honour (missing from older machines: all). */
+    permissions?: PermissionPreset[];
+    /** Whether it can start with a first message (missing from older machines: yes). */
+    initial_prompt?: boolean;
+};
+
+/** `wanted` if the agent can run that way, else the first preset it can. */
+export function effectivePermission(wanted: PermissionPreset, agent: AgentChoice | undefined): PermissionPreset {
+    const allowed = agent?.permissions;
+    if (!allowed || allowed.length === 0 || allowed.includes(wanted)) return wanted;
+    return allowed[0];
+}
 
 export type MachineProjects = { machine_id: number; projects: Project[]; agents: AgentChoice[] };
 

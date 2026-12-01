@@ -23,6 +23,7 @@ use crate::env::UserEnv;
 use crate::error::{CoreError, Result};
 use crate::git::{self, ChangedFile};
 use crate::hooks::{self, HookMessage, MAX_MESSAGE_BYTES};
+use crate::install::{AgentInstall, InstallAction, InstallState, Origin, homebrew_latest, quote};
 use crate::model::{
     AgentId, Approval, ApprovalChoice, Billing, Folder, FolderId, Isolation, Millis,
     PermissionPreset, PlanUsage, PromptKind, SESSION_COLORS, SessionId, SessionOrigin,
@@ -282,6 +283,13 @@ pub struct Termlab {
     /// Set by `shutdown`: sessions killed from then on keep the record shutdown wrote.
     shutting_down: std::sync::atomic::AtomicBool,
     installed: RwLock<Option<HashMap<AgentId, Installed>>>,
+    /// Installs started from Settings › Agents, the latest per agent.
+    installs: Mutex<HashMap<AgentId, Arc<Mutex<AgentInstall>>>>,
+    /// The newest version of each agent found online, and when that was last looked up.
+    latest: Mutex<(Millis, HashMap<AgentId, String>)>,
+    /// A newer version an update didn't bring (the copy's channel is behind the registry):
+    /// not offered again until a still newer one is out.
+    not_offered: Mutex<HashMap<AgentId, String>>,
     /// The plan limits each agent last reported.
     plan_usage: Mutex<HashMap<AgentId, PlanUsage>>,
     /// When each agent was last asked for them.
@@ -318,6 +326,9 @@ impl Termlab {
             updating: Mutex::new(()),
             shutting_down: std::sync::atomic::AtomicBool::new(false),
             installed: RwLock::new(None),
+            installs: Mutex::new(HashMap::new()),
+            latest: Mutex::new((0, HashMap::new())),
+            not_offered: Mutex::new(HashMap::new()),
             plan_usage: Mutex::new(load_plan_usage(&config.dirs.plan_usage_path())),
             plan_asked_at: Mutex::new(HashMap::new()),
             config,
@@ -592,13 +603,281 @@ impl Termlab {
         }
     }
 
+    /// Starts installing an agent's CLI with its vendor's command, in the background. While
+    /// something runs for this agent, returns that instead.
+    pub fn install_agent(self: &Arc<Self>, agent: AgentId) -> Result<AgentInstall> {
+        self.agent_task(agent, InstallAction::Install)
+    }
+
+    /// Starts updating the installed copy of an agent, the way it was installed.
+    pub fn upgrade_agent(self: &Arc<Self>, agent: AgentId) -> Result<AgentInstall> {
+        self.agent_task(agent, InstallAction::Update)
+    }
+
+    /// Starts removing the installed copy of an agent, the way it was installed. Refused while
+    /// a session runs it: that session couldn't be resumed afterwards.
+    pub fn uninstall_agent(self: &Arc<Self>, agent: AgentId) -> Result<AgentInstall> {
+        self.agent_task(agent, InstallAction::Uninstall)
+    }
+
+    fn agent_task(self: &Arc<Self>, agent: AgentId, action: InstallAction) -> Result<AgentInstall> {
+        if agent == AgentId::Shell {
+            return Err(CoreError::InvalidInput(
+                "The shell isn't installed by Termlab".into(),
+            ));
+        }
+        let name = agent.display_name();
+        let info = self
+            .agents()
+            .into_iter()
+            .find(|i| i.agent == agent)
+            .ok_or(CoreError::AgentNotInstalled(agent))?;
+        let installed = info.installed.clone();
+        let refused = |why: String| CoreError::InvalidInput(why);
+        let command = match action {
+            InstallAction::Install => info.install.and_then(|i| i.command).ok_or_else(|| {
+                refused(format!("{name} has no install command for this platform"))
+            })?,
+            InstallAction::Update => {
+                installed
+                    .as_ref()
+                    .ok_or(CoreError::AgentNotInstalled(agent))?;
+                info.update_command.ok_or_else(|| {
+                    refused(format!(
+                        "Termlab can't tell how {name} was installed, so it can't update it"
+                    ))
+                })?
+            }
+            InstallAction::Uninstall => {
+                let found = installed
+                    .as_ref()
+                    .ok_or(CoreError::AgentNotInstalled(agent))?;
+                let live = self
+                    .db()
+                    .list_sessions()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| s.agent == agent && self.is_live(s.id))
+                    .count();
+                if live > 0 {
+                    return Err(refused(format!(
+                        "{name} is running in {live} session{}. Stop {} first: without {name} \
+                         {} couldn't be resumed.",
+                        if live == 1 { "" } else { "s" },
+                        if live == 1 { "it" } else { "them" },
+                        if live == 1 { "it" } else { "they" },
+                    )));
+                }
+                info.uninstall_command.ok_or_else(|| {
+                    refused(format!(
+                        "Termlab can't tell how {name} at {} was installed, so it doesn't remove \
+                         it. Remove it the way it was installed.",
+                        found.path.display()
+                    ))
+                })?
+            }
+        };
+        let mut installs = self.installs.lock().expect("installs lock");
+        if let Some(run) = installs.get(&agent) {
+            let run = run.lock().expect("install lock");
+            if run.state == InstallState::Running {
+                return Ok(run.clone());
+            }
+        }
+        let run = Arc::new(Mutex::new(AgentInstall::of(agent, action, &command)));
+        installs.insert(agent, Arc::clone(&run));
+        drop(installs);
+        let tl = Arc::clone(self);
+        let shown = run.lock().expect("install lock").clone();
+        std::thread::spawn(move || {
+            let ok = crate::install::run(&tl.config.env, &command, &run);
+            // Looked at again, so the app's list is right as soon as it hears it's done.
+            tl.refresh_agents();
+            let now = tl.installed_map().remove(&agent);
+            let bin = tl.adapter(agent).map(|a| a.binary_name()).unwrap_or("it");
+            let (done, note) = match action {
+                InstallAction::Install => (
+                    ok && now.is_some(),
+                    (ok && now.is_none()).then(|| {
+                        format!(
+                            "The installer ended without an error, but Termlab can't find `{bin}`. \
+                             If the output above says where it went, that folder may not be on \
+                             the PATH Termlab started with: restart its background service (or \
+                             quit and reopen Termlab) to pick it up."
+                        )
+                    }),
+                ),
+                InstallAction::Update => {
+                    let latest = tl
+                        .latest
+                        .lock()
+                        .expect("latest lock")
+                        .1
+                        .get(&agent)
+                        .cloned();
+                    let version = now.as_ref().and_then(|i| i.version.clone());
+                    let behind = match (&latest, &version) {
+                        (Some(l), Some(v)) => is_newer(l, v),
+                        _ => false,
+                    };
+                    if ok
+                        && behind
+                        && let Some(latest) = latest.clone()
+                    {
+                        tl.not_offered
+                            .lock()
+                            .expect("not offered lock")
+                            .insert(agent, latest);
+                    }
+                    (
+                        ok,
+                        (ok && behind).then(|| {
+                            format!(
+                                "{name} is on {}, the newest its updater offers this copy; {} \
+                                 isn't offered to it yet.",
+                                version.as_deref().unwrap_or("its current version"),
+                                latest.as_deref().unwrap_or("the newer one"),
+                            )
+                        }),
+                    )
+                }
+                InstallAction::Uninstall => match &now {
+                    Some(other) if ok => (
+                        false,
+                        Some(format!(
+                            "That copy is gone, but there's another at {}. Uninstall again to \
+                             remove that one too.",
+                            other.path.display()
+                        )),
+                    ),
+                    _ => (ok && now.is_none(), None),
+                },
+            };
+            let mut run = run.lock().expect("install lock");
+            if let Some(note) = note {
+                run.output.push_str(&format!("\n{note}\n"));
+            }
+            run.state = if done {
+                InstallState::Done
+            } else {
+                InstallState::Failed
+            };
+            run.finished_at = Some(now_ms());
+        });
+        Ok(shown)
+    }
+
+    /// Looks up the newest version of each installed agent online (at most every few
+    /// hours unless `force`, which also looks for installed agents again). Answers with the
+    /// agents, `update_available` filled in.
+    pub fn check_agent_updates(&self, force: bool) -> Vec<AgentInfo> {
+        const EVERY_MS: Millis = 6 * 60 * 60 * 1000;
+        let started = now_ms();
+        if force {
+            self.refresh_agents();
+        }
+        let due = force || started - self.latest.lock().expect("latest lock").0 >= EVERY_MS;
+        if due {
+            let env = &self.config.env;
+            let installed = self.installed_map();
+            let home = env.home();
+            let found: Vec<(AgentId, String)> = std::thread::scope(|scope| {
+                let lookups: Vec<_> = self
+                    .config
+                    .adapters
+                    .iter()
+                    .filter_map(|a| {
+                        let copy = installed.get(&a.id())?;
+                        let origin = Origin::find(&copy.path, a.binary_name(), home.as_deref());
+                        let a = a.as_ref();
+                        Some((
+                            a.id(),
+                            scope.spawn(move || {
+                                let online = match origin {
+                                    // What `brew upgrade` would bring, not npm's newest.
+                                    Some(Origin::Homebrew { name, cask }) => {
+                                        homebrew_latest(env, &name, cask)
+                                    }
+                                    _ => a.release().and_then(|r| r.latest(env)),
+                                };
+                                online.or_else(|| a.latest_version(env))
+                            }),
+                        ))
+                    })
+                    .collect();
+                lookups
+                    .into_iter()
+                    .filter_map(|(id, h)| Some((id, h.join().ok()??)))
+                    .collect()
+            });
+            let mut latest = self.latest.lock().expect("latest lock");
+            latest.0 = started;
+            // A registry that didn't answer keeps what it said last time.
+            latest.1.extend(found);
+        }
+        self.agents()
+    }
+
+    /// The installs started since the service started, latest per agent.
+    pub fn agent_installs(&self) -> Vec<AgentInstall> {
+        let mut all: Vec<AgentInstall> = self
+            .installs
+            .lock()
+            .expect("installs lock")
+            .values()
+            .map(|r| r.lock().expect("install lock").clone())
+            .collect();
+        all.sort_by_key(|r| r.started_at);
+        all
+    }
+
     /// Every known agent with what it supports and whether it's installed.
     pub fn agents(&self) -> Vec<AgentInfo> {
         let installed = self.installed_map();
+        let latest = self.latest.lock().expect("latest lock").1.clone();
+        let not_offered = self.not_offered.lock().expect("not offered lock").clone();
+        let home = self.config.env.home();
         self.config
             .adapters
             .iter()
-            .map(|a| a.info(&self.config.env, installed.get(&a.id()).cloned()))
+            .map(|a| {
+                let copy = installed.get(&a.id()).cloned();
+                let mut info = a.info(&self.config.env, copy.clone());
+                let Some(copy) = copy.filter(|_| a.id() != AgentId::Shell) else {
+                    return info;
+                };
+                let origin = Origin::find(&copy.path, a.binary_name(), home.as_deref());
+                // The agent's own updater (`claude update`) for a copy its installer put in
+                // place; for one of those without an updater, its install script again.
+                let own = a.self_update().map(|args| {
+                    let program = quote(&copy.path.to_string_lossy());
+                    let call = if cfg!(windows) {
+                        format!("& {program}")
+                    } else {
+                        program
+                    };
+                    std::iter::once(call)
+                        .chain(args.iter().map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
+                info.update_command = match &origin {
+                    Some(Origin::Files { .. }) => {
+                        own.or_else(|| a.install().and_then(|i| i.hint().command))
+                    }
+                    Some(o) => o.update_command(),
+                    None => own,
+                };
+                info.uninstall_command = origin.as_ref().map(Origin::uninstall_command);
+                info.update_available = latest
+                    .get(&a.id())
+                    .filter(|l| {
+                        copy.version.as_deref().is_some_and(|v| is_newer(l, v))
+                            && not_offered.get(&a.id()) != Some(*l)
+                    })
+                    .cloned();
+                info
+            })
             .collect()
     }
 
@@ -658,6 +937,19 @@ impl Termlab {
             id,
             hooks,
         )?;
+        if !adapter.permission_presets().contains(&req.permission) {
+            return Err(CoreError::InvalidInput(format!(
+                "{} can't run with \"{}\" permissions",
+                req.agent.display_name(),
+                req.permission.label()
+            )));
+        }
+        if !adapter.initial_prompt() && lr.first_message().is_some() {
+            return Err(CoreError::InvalidInput(format!(
+                "{} can't start with a first message",
+                req.agent.display_name()
+            )));
+        }
         let unsupported =
             || CoreError::InvalidInput(format!("{} can't do that", req.agent.display_name()));
         match &req.mode {
@@ -1405,6 +1697,12 @@ impl Termlab {
         size: Option<TermSize>,
     ) -> Result<SessionView> {
         let rec = self.record(id)?;
+        if !self.adapter(agent)?.initial_prompt() {
+            return Err(CoreError::InvalidInput(format!(
+                "{} can't start with a brief, so it can't take a hand-off",
+                agent.display_name()
+            )));
+        }
         let message = self.handoff_message(id)?;
         self.start_session(
             &StartRequest {
@@ -1558,6 +1856,10 @@ impl Termlab {
     }
 
     fn read_usage(&self, rec: &SessionRecord, cwd: &Path) -> Option<Usage> {
+        if rec.agent == AgentId::Opencode {
+            let id = rec.agent_session_id.as_deref()?;
+            return self.adapter(rec.agent).ok()?.usage(id, &self.config.env);
+        }
         let path = self.transcript_path(rec, cwd)?;
         match rec.agent {
             AgentId::Claude => transcript::claude_usage(&path, rec.billing == Billing::ApiKey),

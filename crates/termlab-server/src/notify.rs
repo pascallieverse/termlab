@@ -92,6 +92,16 @@ pub fn event(app: &AppRef, event: &str, session: &Value) {
                 "codex" => "Codex CLI",
                 "vibe" => "Mistral Vibe",
                 "antigravity" | "agy" => "Antigravity CLI",
+                "opencode" => "OpenCode",
+                "gemini" => "Gemini CLI",
+                "copilot" => "Copilot CLI",
+                "cursor" => "Cursor CLI",
+                "amp" => "Amp",
+                "qwen" => "Qwen Code",
+                "droid" => "Droid",
+                "goose" => "Goose",
+                "crush" => "Crush",
+                "aider" => "Aider",
                 other => other,
             };
             let title = if event == "session.error" {

@@ -10,7 +10,8 @@ import {
   type Session,
   type StartRequest,
 } from "./api";
-import { AGENTS, PERMISSIONS, defaultPermission, tildify, whenText } from "./agents";
+import { AGENTS, PERMISSIONS, defaultPermission, effectivePermission, tildify, whenText } from "./agents";
+import { settingsOpenAt } from "./SettingsDialog";
 import { Dialog } from "./Dialog";
 import { FolderPicker } from "./FolderPicker";
 import { useStore } from "./store";
@@ -80,6 +81,7 @@ function StartNew() {
   const model = modelChoice === CUSTOM ? customModel.trim() : modelChoice;
   // A plain terminal: no model, permissions or "needs input" notifications.
   const shell = agent === "shell";
+  const effective = effectivePermission(permission, info?.permissions);
 
   useEffect(() => {
     if (!agent && installed[0]) setAgent(installed[0].agent);
@@ -96,7 +98,7 @@ function StartNew() {
             folderId,
             agent,
             model: info?.modelFlag && model ? model : null,
-            permission,
+            permission: effective,
             notify: notify && !shell,
           }
         : null,
@@ -135,25 +137,42 @@ function StartNew() {
         <fieldset className="field">
           <legend className="label">Agent or terminal</legend>
           <div className="agent-cards">
-            {agents.map((a) => (
+            {/* Only what's installed; Settings › Agents lists the rest, with install buttons. */}
+            {installed.map((a) => (
               <button
                 key={a.agent}
                 className={`agent-card${agent === a.agent ? " on" : ""}`}
                 aria-pressed={agent === a.agent}
-                disabled={!a.installed}
                 onClick={() => setAgent(a.agent)}
-                title={a.installed ? `${a.installed.path}${a.verified ? "" : " · flags unverified"}` : `${a.binary} isn't on your PATH`}
+                title={`${a.installed!.path}${a.verified ? "" : " · flags unverified"}`}
               >
                 <Monogram agent={a.agent} size={32} />
-                <span className="agent-card-name">{a.name}</span>
-                <span className="mono faint small">
-                  {!a.installed ? "Not installed" : a.agent === "shell" ? fileName(a.installed.path) : a.binary}
+                <span className="agent-card-text">
+                  <span className="agent-card-name">{a.name}</span>
+                  <span className="mono faint small">
+                    {a.agent === "shell" ? fileName(a.installed!.path) : a.binary}
+                  </span>
                 </span>
               </button>
             ))}
           </div>
-          {!installed.some((a) => a.agent !== "shell") && store.agents && (
-            <p className="muted small">No agent CLIs were found on your PATH.</p>
+          {store.agents && (
+            <p className="muted small">
+              {!installed.some((a) => a.agent !== "shell") && "No agent CLIs were found on your PATH. "}
+              {agents.some((a) => !a.installed && a.install) && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    settingsOpenAt("agents");
+                    store.closeNewSession();
+                    store.setSettingsOpen(true);
+                  }}
+                >
+                  Install another agent…
+                </button>
+              )}
+            </p>
           )}
         </fieldset>
 
@@ -212,8 +231,10 @@ function StartNew() {
               {PERMISSIONS.map((p) => (
                 <button
                   key={p.key}
-                  className={`perm-card${permission === p.key ? " on" : ""}`}
-                  aria-pressed={permission === p.key}
+                  className={`perm-card${effective === p.key ? " on" : ""}`}
+                  aria-pressed={effective === p.key}
+                  disabled={!!info && !info.permissions.includes(p.key)}
+                  title={info && !info.permissions.includes(p.key) ? `${info.name} can't run this way` : undefined}
                   onClick={() => setPermission(p.key)}
                 >
                   <span className="perm-label">{p.label}</span>
@@ -481,7 +502,7 @@ function ResumeTab() {
         </div>
         <p className="muted small">
           {scope === "everywhere"
-            ? "Every session Claude Code, Codex and Mistral Vibe recorded on this Mac. Importing adds them (and their folders) to Termlab, ready to resume."
+            ? "Every session Claude Code, Codex, Mistral Vibe and OpenCode recorded on this Mac. Importing adds them (and their folders) to Termlab, ready to resume."
             : "Sessions the agents recorded in your project folders."}
         </p>
         {error && <p className="error-text">{error}</p>}

@@ -284,3 +284,164 @@ async fn app_and_daemon_round_trip_and_reconnect() {
         .await
         .unwrap();
 }
+
+/// An agent like Amp: never asks (Full auto only), takes no first message, and is installed
+/// by a command that drops a marker in the home folder.
+struct LimitedAdapter;
+
+impl AgentAdapter for LimitedAdapter {
+    fn id(&self) -> AgentId {
+        AgentId::Amp
+    }
+    fn binary_name(&self) -> &'static str {
+        "limited"
+    }
+    fn api_key_vars(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn detect(&self, env: &UserEnv) -> Option<Installed> {
+        let path = env.home()?.join(".local/bin/limited");
+        path.exists().then_some(Installed {
+            agent: AgentId::Amp,
+            path,
+            version: None,
+            login_billing: Billing::Unknown,
+        })
+    }
+    fn self_update(&self) -> Option<&'static [&'static str]> {
+        Some(&["update"])
+    }
+    fn install(&self) -> Option<termlab_core::adapter::Installer> {
+        // A program in the home folder, as vendor scripts install them: it updates itself.
+        Some(termlab_core::adapter::Installer {
+            unix: Some(
+                "echo fetching; mkdir -p \"$HOME/.local/bin\" && \
+                 printf '#!/bin/sh\\nif [ \"$1\" = update ]; then echo updated; else sleep 30; fi\\n' \
+                 > \"$HOME/.local/bin/limited\" && chmod +x \"$HOME/.local/bin/limited\"",
+            ),
+            windows: None,
+            url: "https://example.com",
+            dirs: &[],
+        })
+    }
+    fn permission_presets(&self) -> &'static [PermissionPreset] {
+        &[PermissionPreset::FullAuto]
+    }
+    fn initial_prompt(&self) -> bool {
+        false
+    }
+    fn launch(&self, req: &LaunchRequest) -> CommandSpec {
+        CommandSpec {
+            program: req.program.clone(),
+            args: vec![],
+            env: vec![],
+            cwd: req.cwd.clone(),
+            agent_session_id: None,
+            worker_pid: None,
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_install_and_refuse_what_they_cant_honour() {
+    use termlab_core::install::{AgentInstall, InstallAction, InstallState};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let mut config = TermlabConfig::new(
+        DataDirs::new(root.path()),
+        UserEnv::from_vars([
+            ("PATH", "/usr/bin:/bin"),
+            ("SHELL", "/bin/sh"),
+            ("HOME", home.path().to_str().unwrap()),
+        ]),
+    );
+    config.adapters = vec![Box::new(LimitedAdapter)];
+    let tl = Termlab::open(config).unwrap();
+    assert!(tl.agents()[0].installed.is_none());
+
+    // Installing runs the command in the background, then finds the agent.
+    let started = tl.install_agent(AgentId::Amp).unwrap();
+    assert_eq!(started.state, InstallState::Running);
+    let finished = || async {
+        timeout(WAIT, async {
+            loop {
+                let all = tl.agent_installs();
+                if all[0].state != InstallState::Running {
+                    return all[0].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("finishes")
+    };
+    let done: AgentInstall = finished().await;
+    assert_eq!(done.state, InstallState::Done, "{}", done.output);
+    assert!(done.output.contains("fetching"));
+    assert!(tl.agents()[0].installed.is_some());
+
+    // It can't ask first, and can't take a first message: both refused before starting.
+    let folder = tl.add_folder(project.path()).unwrap();
+    let mut request = StartRequest {
+        folder_id: folder.id,
+        agent: AgentId::Amp,
+        model: None,
+        permission: PermissionPreset::AskFirst,
+        first_message: None,
+        size: None,
+        notify: true,
+        title: None,
+        mode: StartMode::New,
+    };
+    let err = tl.preview_command(&request, SessionId::new()).unwrap_err();
+    assert!(err.to_string().contains("\"Ask first\""), "{err}");
+    request.permission = PermissionPreset::FullAuto;
+    request.first_message = Some("do it".into());
+    let err = tl.preview_command(&request, SessionId::new()).unwrap_err();
+    assert!(err.to_string().contains("first message"), "{err}");
+    request.first_message = None;
+    assert!(tl.preview_command(&request, SessionId::new()).is_ok());
+
+    // Its own updater updates it.
+    let info = tl.agents().remove(0);
+    let update = info.update_command.clone().unwrap();
+    assert!(update.ends_with("limited update"), "{update}");
+    assert!(
+        info.uninstall_command
+            .as_deref()
+            .unwrap()
+            .starts_with("rm -f ")
+    );
+    tl.upgrade_agent(AgentId::Amp).unwrap();
+    let done = finished().await;
+    assert_eq!(
+        (done.action, done.state),
+        (InstallAction::Update, InstallState::Done)
+    );
+    assert!(done.output.contains("updated"), "{}", done.output);
+
+    // Not while a session runs it: that session couldn't be resumed.
+    let session = tl.start_session(&request, None).unwrap();
+    let err = tl.uninstall_agent(AgentId::Amp).unwrap_err();
+    assert!(err.to_string().contains("running in 1 session"), "{err}");
+    tl.stop(session.record.id).unwrap();
+    timeout(WAIT, async {
+        while tl.uninstall_agent(AgentId::Amp).is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("session stops");
+    let done = finished().await;
+    assert_eq!(
+        (done.action, done.state),
+        (InstallAction::Uninstall, InstallState::Done),
+        "{}",
+        done.output
+    );
+    assert!(tl.agents()[0].installed.is_none());
+    assert!(!home.path().join(".local/bin/limited").exists());
+}

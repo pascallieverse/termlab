@@ -2,13 +2,38 @@ import type { SessionStatus } from '@/types';
 
 /** Agent identity, as in the desktop app (apps/desktop/src/agents.ts): a tinted tile holding the
  *  maker's mark (see AgentLogo). */
-export type AgentId = 'claude' | 'codex' | 'vibe' | 'antigravity' | 'shell';
+export type AgentId =
+    | 'claude'
+    | 'codex'
+    | 'vibe'
+    | 'antigravity'
+    | 'opencode'
+    | 'gemini'
+    | 'copilot'
+    | 'cursor'
+    | 'amp'
+    | 'qwen'
+    | 'droid'
+    | 'goose'
+    | 'crush'
+    | 'aider'
+    | 'shell';
 
 export const AGENTS: Record<AgentId, { name: string; short: string; bg: string; fg: string }> = {
     claude: { name: 'Claude Code', short: 'claude', bg: '#3A2219', fg: '#F0A584' },
     codex: { name: 'Codex CLI', short: 'codex', bg: '#123026', fg: '#5FD3A8' },
     vibe: { name: 'Mistral Vibe', short: 'vibe', bg: '#3A2410', fg: '#FFA463' },
     antigravity: { name: 'Antigravity', short: 'agy', bg: '#172744', fg: '#8DB6FF' },
+    opencode: { name: 'OpenCode', short: 'opencode', bg: '#2B2622', fg: '#F1ECEC' },
+    gemini: { name: 'Gemini CLI', short: 'gemini', bg: '#15233D', fg: '#8AB4F8' },
+    copilot: { name: 'Copilot CLI', short: 'copilot', bg: '#22262E', fg: '#E6EDF3' },
+    cursor: { name: 'Cursor CLI', short: 'cursor-agent', bg: '#26262A', fg: '#EDEDED' },
+    amp: { name: 'Amp', short: 'amp', bg: '#3A1C17', fg: '#FF7A5C' },
+    qwen: { name: 'Qwen Code', short: 'qwen', bg: '#211F44', fg: '#A9A3FF' },
+    droid: { name: 'Droid', short: 'droid', bg: '#3A2113', fg: '#FF8E52' },
+    goose: { name: 'Goose', short: 'goose', bg: '#2A2A2C', fg: '#F2F2F2' },
+    crush: { name: 'Crush', short: 'crush', bg: '#311A3B', fg: '#E894FF' },
+    aider: { name: 'Aider', short: 'aider', bg: '#14301F', fg: '#5EE08E' },
     shell: { name: 'Terminal', short: 'shell', bg: '#24272D', fg: '#C9CED6' },
 };
 

@@ -41,7 +41,7 @@ test("agent changes are read at key time, without changing other agents", () => 
   let agent = "codex";
   const writes = [];
   const handler = claudeNewlineHandler(() => agent, (data) => writes.push(data));
-  for (agent of ["codex", "vibe", "antigravity"]) assert.equal(handler(key()), true);
+  for (agent of ["codex", "vibe", "antigravity", "opencode"]) assert.equal(handler(key()), true);
   assert.deepEqual(writes, []);
   agent = "claude";
   assert.equal(handler(key()), false);
