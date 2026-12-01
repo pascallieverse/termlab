@@ -287,8 +287,10 @@ async fn app_and_daemon_round_trip_and_reconnect() {
 
 /// An agent like Amp: never asks (Full auto only), takes no first message, and is installed
 /// by a command that drops a marker in the home folder.
+#[cfg(unix)]
 struct LimitedAdapter;
 
+#[cfg(unix)]
 impl AgentAdapter for LimitedAdapter {
     fn id(&self) -> AgentId {
         AgentId::Amp

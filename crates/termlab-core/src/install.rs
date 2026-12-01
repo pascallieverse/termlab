@@ -239,7 +239,7 @@ fn clean(text: &str) -> String {
 }
 
 impl AgentInstall {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn new(agent: AgentId, command: &str) -> Self {
         Self::of(agent, InstallAction::Install, command)
     }
@@ -516,7 +516,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn runs_in_a_shell_and_reports_failure_with_its_output() {
-        let env = UserEnv::from_vars([("SHELL", "/bin/sh"), ("PATH", "/usr/bin:/bin")]);
+        // bash, not sh: Debian's and Ubuntu's sh is a dash without pipefail, which the piped
+        // case below needs (installs run in the login shell, which is rarely dash).
+        let env = UserEnv::from_vars([("SHELL", "/bin/bash"), ("PATH", "/usr/bin:/bin")]);
         let ok = Arc::new(Mutex::new(AgentInstall::new(AgentId::Gemini, "x")));
         assert!(run(&env, "echo installed; echo warn >&2", &ok));
         let out = ok.lock().unwrap().output.clone();
