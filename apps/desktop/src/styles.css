@@ -336,16 +336,21 @@ h1, h2, h3 { margin: 0; }
 }
 .search-field:focus-within { border-color: var(--focus-border); }
 .search-field input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; color: var(--text); }
+/* Four tabs with their counts share one fixed row, and it never scrolls: the spacing below is
+   the least each tab needs (spare width is handed out by flex-grow), which fits "All" in the
+   hundreds with the others in the tens. Past that the longer labels give way, not the counts. */
 .filter-tabs {
-  display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px;
-  background: var(--bg); border: 1px solid var(--border); overflow-x: auto;
+  display: flex; align-items: center; gap: 1px; padding: 3px 2px; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--border); overflow: hidden;
 }
 .filter-tabs button {
-  flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 30px; padding: 0 3px; border: 0; border-radius: 6px;
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 3px;
+  min-height: 30px; padding: 0 2px; border: 0; border-radius: 6px;
   background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; white-space: nowrap;
   transition: background 120ms ease, color 120ms ease;
 }
+.filter-tabs button:first-child { flex-shrink: 0; }
+.filter-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .filter-tabs button:hover { background: var(--row-hover); color: var(--text); }
 .filter-tabs button.on {
   background: var(--active); color: var(--text);
@@ -353,7 +358,7 @@ h1, h2, h3 { margin: 0; }
 }
 .filter-tabs button:focus-visible { outline-offset: -2px; }
 .filter-count {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 16px; padding: 0 3px;
+  flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 16px; padding: 0 1.5px;
   border-radius: 4px; background: var(--raised); color: var(--faint); font-size: 10px;
   font-weight: 500; font-variant-numeric: tabular-nums;
 }

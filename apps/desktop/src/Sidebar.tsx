@@ -217,7 +217,7 @@ export function Sidebar() {
               onClick={() => setFilter(key)}
               title={key === "attention" ? "Needs you, or ended with an error" : undefined}
             >
-              {label}
+              <span className="filter-label">{label}</span>
               {counts[key] > 0 && <span aria-hidden="true" className={`filter-count${key === "attention" ? " hot" : ""}`}>
                 {counts[key]}
               </span>}
