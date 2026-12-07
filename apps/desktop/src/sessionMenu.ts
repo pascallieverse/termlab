@@ -1,15 +1,18 @@
 // Right-click menu items for sessions and folders, shared by the sidebar and mission control.
 
-import { api, type Folder, type Session } from "./api";
+import { api, errorText, type Folder, type Session } from "./api";
 import { AGENTS } from "./agents";
 import type { MenuItem } from "./ContextMenu";
 import type { useStore } from "./store";
 import { shortcutLabel } from "./shortcuts";
+import { IS_MAC } from "./shortcuts";
 import { MAX_PANES } from "./paneLayout";
+import { bulkOutcome, countSessions } from "./sessionSelection";
 
 type Store = ReturnType<typeof useStore>;
 
-export function sessionMenu(store: Store, s: Session): MenuItem[] {
+/** `onPick`: where sessions can be ticked for a bulk action (the sidebar), ticks this one. */
+export function sessionMenu(store: Store, s: Session, opts?: { onPick(): void; picking: boolean }): MenuItem[] {
   const info = store.agents?.find((a) => a.agent === s.agent);
   const name = AGENTS[s.agent].name;
   // A terminal reopens as a fresh shell.
@@ -47,8 +50,15 @@ export function sessionMenu(store: Store, s: Session): MenuItem[] {
       hint: s.onHold ? "Show in active session tabs again" : "Move to On hold; the process keeps running",
       onSelect: () => void store.setOnHold(s.id, !s.onHold),
     },
-    "separator",
   );
+  if (opts) {
+    items.push({
+      label: opts.picking ? "Add to selection" : "Select",
+      hint: `To stop or remove several at once. Or ${IS_MAC ? "⌘" : "Ctrl"}-click it; Shift-click selects a range`,
+      onSelect: opts.onPick,
+    });
+  }
+  items.push("separator");
   if (!s.live) {
     items.push({
       label: s.agent === "shell" ? "Reopen terminal" : "Resume here",
@@ -118,9 +128,88 @@ export function sessionMenu(store: Store, s: Session): MenuItem[] {
   return items;
 }
 
-export function folderMenu(store: Store, f: Folder): MenuItem[] {
+/** Runs a bulk action on each session and says in one toast how it went. */
+async function bulk(store: Store, done: string, list: Session[], act: (s: Session) => Promise<unknown>) {
+  const results = await Promise.allSettled(list.map(act));
+  const failed = results.filter((r) => r.status === "rejected");
+  const first = failed[0] ? errorText(failed[0].reason) : undefined;
+  store.toast(bulkOutcome(done, list.length, failed.length, first), failed.length ? "error" : "info");
+}
+
+/** A session that is being restarted is left alone, as in its own menu. */
+function actionable(store: Store, list: Session[]): Session[] {
+  return list.filter((s) => !store.restarting.has(s.id));
+}
+
+/** Stops the running ones among `list`; asks first when some of them are mid-turn. */
+export function stopSessions(store: Store, list: Session[]) {
+  const live = actionable(store, list).filter((s) => s.live);
+  if (live.length === 0) return;
+  const stop = () => void bulk(store, "Stopped", live, (s) => api.stop(s.id));
+  const busy = live.filter((s) => s.status === "running").length;
+  if (busy === 0) return stop();
+  store.confirm({
+    title: `Stop ${countSessions(live.length)}?`,
+    body: `${busy === live.length ? (busy === 1 ? "It is" : "They are") : `${busy} of them ${busy === 1 ? "is" : "are"}`} working right now, and work in progress stops. The conversations stay in Termlab and can be resumed.`,
+    action: live.length === 1 ? "Stop session" : "Stop sessions",
+    onConfirm: stop,
+  });
+}
+
+/** Removes `list` from Termlab after asking, stopping the ones that still run. */
+export function removeSessions(store: Store, list: Session[], onDone?: () => void) {
+  const targets = actionable(store, list);
+  if (targets.length === 0) return;
+  const live = targets.filter((s) => s.live).length;
+  const one = targets.length === 1;
+  const running =
+    live === 0 ? "" : ` ${live === targets.length ? (one ? "It is" : "They are") : `${live} of them ${live === 1 ? "is" : "are"}`} still running and will be stopped.`;
+  store.confirm({
+    title: live > 0 ? `Stop and remove ${countSessions(targets.length)}?` : `Remove ${countSessions(targets.length)} from Termlab?`,
+    body: `This removes ${one ? "it" : "them"} from Termlab, including the saved terminal output.${running} The agents' own histories are kept.`,
+    action: live > 0 ? "Stop and remove" : "Remove",
+    onConfirm: () => void bulk(store, "Removed", targets, (s) => api.deleteSession(s.id)).then(onDone),
+  });
+}
+
+/** Right-click menu for the ticked sessions. */
+export function selectionMenu(store: Store, list: Session[], clear: () => void): MenuItem[] {
+  const targets = actionable(store, list);
+  const live = targets.filter((s) => s.live).length;
+  return [
+    {
+      label: live > 0 ? `Stop ${countSessions(live)}` : "Stop sessions",
+      danger: true,
+      disabled: live === 0,
+      hint: live === 0 ? "None of them are running" : live < list.length ? "The ones that are running" : undefined,
+      onSelect: () => stopSessions(store, list),
+    },
+    {
+      label: `${live > 0 ? "Stop and remove" : "Remove"} ${countSessions(targets.length)} from Termlab…`,
+      danger: true,
+      disabled: targets.length === 0,
+      hint: "Removes them from Termlab; the agents' own histories are kept",
+      onSelect: () => removeSessions(store, list, clear),
+    },
+    "separator",
+    { label: "Clear selection", shortcut: "Esc", onSelect: clear },
+  ];
+}
+
+/** `onPickAll`: ticks the folder's sessions as listed (see `sessionMenu`). */
+export function folderMenu(store: Store, f: Folder, opts?: { onPickAll(): void; listed: number }): MenuItem[] {
   const inFolder = store.sessions.filter((s) => s.folderId === f.id);
   const live = inFolder.filter((s) => s.live);
+  const pickAll: MenuItem[] = opts
+    ? [
+        {
+          label: "Select all sessions",
+          disabled: opts.listed === 0,
+          hint: opts.listed === 0 ? "No sessions are listed here" : "To stop or remove them at once",
+          onSelect: opts.onPickAll,
+        },
+      ]
+    : [];
   return [
     { label: "New session here", onSelect: () => store.openNewSession({ folderId: f.id }) },
     { label: "Edit .env…", onSelect: () => store.setEnvFolder(f) },
@@ -140,6 +229,7 @@ export function folderMenu(store: Store, f: Folder): MenuItem[] {
           store.toast(`Stopped ${n} idle session${n === 1 ? "" : "s"} in ${f.name}`, "info");
         }),
     },
+    ...pickAll,
     "separator",
     {
       label: "Remove folder",

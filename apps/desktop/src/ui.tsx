@@ -104,7 +104,8 @@ type IconName =
   | "bot"
   | "globe"
   | "tag"
-  | "pencil";
+  | "pencil"
+  | "check";
 
 const ICONS: Record<IconName, ReactNode> = {
   folder: <path d="M3 6h6l2 2h10v11H3z" />,
@@ -120,6 +121,7 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   lines: <path d="M4 12h16M4 6h16M4 18h10" />,

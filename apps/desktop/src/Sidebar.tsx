@@ -7,17 +7,19 @@ import { AGENTS, needsAttention, relativeTime, sessionColor, tildify } from "./a
 import { AnimeCard } from "./AnimeCard";
 import { MusicCard } from "./MusicCard";
 import { useContextMenu } from "./ContextMenu";
-import { folderMenu, sessionMenu } from "./sessionMenu";
+import { folderMenu, removeSessions, selectionMenu, sessionMenu, stopSessions } from "./sessionMenu";
+import { countSessions, pickRange, prunePicks, togglePick } from "./sessionSelection";
 import { useStore } from "./store";
 import { matchesSessionFilter, type SessionFilter } from "./sessionFilters";
 import { Dot, Icon, Monogram, StatusText } from "./ui";
-import { shortcutHint } from "./shortcuts";
+import { IS_MAC, shortcutHint } from "./shortcuts";
 import { beginSessionDrag } from "./sessionDrag";
 import { LabelChip, SessionLabels } from "./Labels";
 
 /** Folder groups show this many sessions until expanded. */
 const GROUP_PREVIEW = 8;
 const COLLAPSED_KEY = "termlab.sidebar.collapsed";
+const NO_PICKS: ReadonlySet<string> = new Set();
 
 /** Collapsed folders are a per-viewer convenience, kept in localStorage. */
 function loadCollapsed(): Set<number> {
@@ -87,6 +89,66 @@ export function Sidebar() {
   );
   const orderedRef = useRef(ordered);
   orderedRef.current = ordered;
+
+  // Sessions ticked for a bulk action: Cmd/Ctrl+click, Shift+click for a range, or "Select"
+  // in a row's menu. A plain click opens that session and ends the selection, as in a file
+  // manager.
+  const [picks, setPicks] = useState(NO_PICKS);
+  const pickAnchor = useRef<string | null>(null);
+  const listedIds = useMemo(() => ordered.map((s) => s.id), [ordered]);
+  // Only what is listed counts, so an action never reaches a session that isn't ticked on screen.
+  const picked = useMemo(() => prunePicks(picks, listedIds), [picks, listedIds]);
+  useEffect(() => {
+    if (picked !== picks) setPicks(picked);
+  }, [picked, picks]);
+  const pickedSessions = useMemo(() => ordered.filter((s) => picked.has(s.id)), [ordered, picked]);
+  const picking = picked.size > 0;
+  const pickedLive = pickedSessions.filter((s) => s.live && !store.restarting.has(s.id)).length;
+
+  function clearPicks() {
+    pickAnchor.current = null;
+    setPicks(NO_PICKS);
+  }
+
+  function pick(id: string) {
+    pickAnchor.current = id;
+    setPicks(togglePick(picked, id));
+  }
+
+  /** True when the click ticked sessions rather than opening one. */
+  function pickClick(e: ReactMouseEvent, id: string): boolean {
+    // The highlighted row already reads as selected, so a selection starts from it.
+    const open = store.view === "focus" && store.selectedId && listedIds.includes(store.selectedId) ? store.selectedId : null;
+    if (e.shiftKey) {
+      setPicks(new Set([...picked, ...pickRange(listedIds, pickAnchor.current ?? open, id)]));
+      pickAnchor.current ??= id;
+      return true;
+    }
+    if (IS_MAC ? e.metaKey : e.ctrlKey) {
+      pickAnchor.current = id;
+      setPicks(togglePick(!picking && open && open !== id ? new Set([open]) : picked, id));
+      return true;
+    }
+    if (picking) clearPicks();
+    return false;
+  }
+
+  // Esc ends the selection, from wherever the focus is: it must not reach the agent in the
+  // terminal instead. Dialogs, menus and a drag in progress take their own Esc.
+  useEffect(() => {
+    if (!picking) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (document.body.classList.contains("session-dragging")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pickAnchor.current = null;
+      setPicks(NO_PICKS);
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [picking]);
 
   // PgUp / PgDn move to the previous / next session. Shift+PgUp/PgDn still scroll the
   // terminal's history. Not while a dialog or the palette is open.
@@ -239,7 +301,21 @@ export function Sidebar() {
                   setCollapsed(next);
                   saveCollapsed(next);
                 }}
-                onMenu={(e) => menu.open(e, `${folder.name} actions`, folderMenu(store, folder))}
+                onMenu={(e) =>
+                  menu.open(e, `${folder.name} actions`, folderMenu(store, folder, {
+                    listed: list.length,
+                    // All of them, so the folder opens up to show what is ticked.
+                    onPickAll: () => {
+                      if (collapsed.has(folder.id)) {
+                        const next = toggle(collapsed, folder.id);
+                        setCollapsed(next);
+                        saveCollapsed(next);
+                      }
+                      if (!expanded.has(folder.id)) setExpanded(toggle(expanded, folder.id));
+                      setPicks(new Set([...picked, ...list.map((s) => s.id)]));
+                    },
+                  }))
+                }
               />
               {!isCollapsed && (
                 <div className="folder-sessions" id={`folder-${folder.id}`}>
@@ -247,7 +323,14 @@ export function Sidebar() {
                     <SessionRow
                       key={s.id}
                       session={s}
-                      onMenu={(e) => menu.open(e, `${s.title} actions`, sessionMenu(store, s))}
+                      picked={picked.has(s.id)}
+                      picking={picking}
+                      onPickClick={(e) => pickClick(e, s.id)}
+                      onMenu={(e) =>
+                        picked.has(s.id)
+                          ? menu.open(e, `${countSessions(picked.size)} selected`, selectionMenu(store, pickedSessions, clearPicks))
+                          : menu.open(e, `${s.title} actions`, sessionMenu(store, s, { picking, onPick: () => pick(s.id) }))
+                      }
                       onSubagentMenu={(e, a) => menu.open(e, `${a.name} actions`, [
                         {
                           label: "Open in terminal",
@@ -283,6 +366,30 @@ export function Sidebar() {
           </p>
         )}
       </div>
+      {picking && (
+        <div className="pick-bar" role="group" aria-label="Selected sessions">
+          <span role="status">{picked.size} selected</span>
+          <div className="spacer" />
+          <button
+            className="btn small"
+            disabled={pickedLive === 0}
+            title={pickedLive === 0 ? "None of them are running" : `Stop ${countSessions(pickedLive)}`}
+            onClick={() => stopSessions(store, pickedSessions)}
+          >
+            Stop
+          </button>
+          <button
+            className="btn small danger"
+            title={`${pickedLive > 0 ? "Stop and remove" : "Remove"} ${countSessions(picked.size)} from Termlab…`}
+            onClick={() => removeSessions(store, pickedSessions, clearPicks)}
+          >
+            {pickedLive > 0 ? "Stop and remove" : "Remove"}
+          </button>
+          <button className="icon-btn small" aria-label="Clear selection" title="Clear selection (Esc)" onClick={clearPicks}>
+            <Icon name="close" />
+          </button>
+        </div>
+      )}
       <AnimeCard />
       <MusicCard />
       {menu.element}
@@ -352,8 +459,14 @@ function openSubagentTerminal(store: ReturnType<typeof useStore>, s: Session, su
   api.viewSubagent(s.id, subagentId).catch((e: unknown) => store.toast(errorText(e)));
 }
 
-function SessionRow({ session: s, onMenu, onSubagentMenu }: {
+function SessionRow({ session: s, picked, picking, onPickClick, onMenu, onSubagentMenu }: {
   session: Session;
+  /** Ticked for a bulk action. */
+  picked: boolean;
+  /** Some session is ticked: rows say whether they are. */
+  picking: boolean;
+  /** True when the click ticked sessions rather than opening this one. */
+  onPickClick(e: ReactMouseEvent): boolean;
   onMenu(e: ReactMouseEvent): void;
   onSubagentMenu(e: ReactMouseEvent, agent: SubAgent): void;
 }) {
@@ -373,13 +486,15 @@ function SessionRow({ session: s, onMenu, onSubagentMenu }: {
     <>
     <button
       ref={ref}
-      className={`session-row${selected ? " is-selected" : ""}${shown ? " is-shown" : ""}${tint.className}`}
+      className={`session-row${selected ? " is-selected" : ""}${shown ? " is-shown" : ""}${picked ? " is-picked" : ""}${tint.className}`}
       style={tint.style}
       aria-current={selected ? "true" : undefined}
+      aria-pressed={picking ? picked : undefined}
       aria-haspopup="menu"
       // Dragged onto the panes, it opens next to (or in place of) what's there.
       onPointerDown={store.view === "focus" ? (e) => beginSessionDrag(e, s) : undefined}
-      onClick={() => {
+      onClick={(e) => {
+        if (onPickClick(e)) return;
         // The session's own row stands for its main conversation, next to its sub-agents'.
         store.select(s.id, { view: "focus" });
         if (subagents.length > 0 && s.agent === "claude") {
@@ -388,7 +503,13 @@ function SessionRow({ session: s, onMenu, onSubagentMenu }: {
       }}
       onContextMenu={onMenu}
     >
-      <Monogram agent={s.agent} size={24} />
+      {picked ? (
+        <span className="pick-mark" aria-hidden="true">
+          <Icon name="check" size={14} />
+        </span>
+      ) : (
+        <Monogram agent={s.agent} size={24} />
+      )}
       <span className="row-text">
         <TruncatedText className="row-title" text={s.title} />
         <span className="row-meta">

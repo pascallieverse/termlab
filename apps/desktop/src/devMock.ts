@@ -3,6 +3,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import type { AgentId, AgentInfo, AgentInstall, Folder, LabelBook, Session } from "./api";
 
 const now = Date.now();
@@ -282,7 +283,15 @@ export function install() {
           session.exitCode = session.live ? null : 0;
           // A restarted session runs the installed version.
           session.updateReady = false;
+          if (req.method === "stop") void emit("core-event", { type: "sessionUpdated", session: { ...session } });
           return req.method === "restart" ? { ...session } : null;
+        }
+        case "delete": {
+          const at = sessions.findIndex((s) => s.id === id);
+          if (at < 0) throw "Session not found";
+          sessions.splice(at, 1);
+          void emit("core-event", { type: "sessionRemoved", id });
+          return null;
         }
         case "agents": case "refreshAgents": return agents;
         // A pretend install: Gemini succeeds after a few seconds, anything else fails.

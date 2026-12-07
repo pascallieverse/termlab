@@ -102,6 +102,9 @@ Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
   put them on sessions: right-click a session and choose **Labels…**. They show in the
   sidebar, the session's header and Mission control, and the sidebar filters and searches by
   them.
+- **Stop or remove several sessions at once.** ⌘-click (Ctrl-click) sessions in the sidebar,
+  Shift-click for a range, or right-click one and choose **Select**; then **Stop** or
+  **Stop and remove** at the bottom of the sidebar. Esc ends the selection.
 - **Sessions survive the app.** A per-user background service owns the terminals. Close the
   window, reopen it, and the scrollback is replayed.
 - **⌘K command palette** and keyboard shortcuts for everything, all rebindable.
