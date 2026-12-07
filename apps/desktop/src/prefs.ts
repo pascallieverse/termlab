@@ -10,6 +10,8 @@ export interface Prefs {
   notifyNeedsYou: boolean;
   /** A native notification when a session finishes while Termlab is in the background. */
   notifyFinished: boolean;
+  /** Coming back to Termlab after a notification shows the session it was about. */
+  openNotifiedSession: boolean;
   /** The dock / taskbar badge counting sessions that need you. */
   dockBadge: boolean;
   terminalFontSize: number;
@@ -23,6 +25,7 @@ export interface Prefs {
 export const DEFAULT_PREFS: Prefs = {
   notifyNeedsYou: true,
   notifyFinished: true,
+  openNotifiedSession: true,
   dockBadge: true,
   terminalFontSize: 13,
   terminalLineHeight: 1.15,
@@ -64,6 +67,7 @@ function sanitize(p: Prefs): Prefs {
   return {
     notifyNeedsYou: bool(p.notifyNeedsYou, DEFAULT_PREFS.notifyNeedsYou),
     notifyFinished: bool(p.notifyFinished, DEFAULT_PREFS.notifyFinished),
+    openNotifiedSession: bool(p.openNotifiedSession, DEFAULT_PREFS.openNotifiedSession),
     dockBadge: bool(p.dockBadge, DEFAULT_PREFS.dockBadge),
     terminalFontSize: Number.isFinite(size)
       ? Math.min(FONT_SIZE_RANGE.max, Math.max(FONT_SIZE_RANGE.min, Math.round(size)))

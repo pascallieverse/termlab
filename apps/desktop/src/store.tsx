@@ -408,8 +408,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       title: needs ? `${agent} needs you` : `${agent} ${STATUS[s.status].label.toLowerCase()}`,
       body: needs ? (s.approval?.detail ?? s.approval?.question ?? s.title) : s.title,
     });
-    // Clicking a notification brings the app forward; focus goes to this session.
-    notifiedFocus.current = s.id;
+    // Clicking a notification brings the app forward; focus goes to this session, unless
+    // Settings says to stay where you were.
+    if (prefs.openNotifiedSession) notifiedFocus.current = s.id;
   }, []);
 
   // The sessions you're looking at: every pane, not only the active one.
@@ -453,11 +454,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         focused.current = payload;
         if (payload && notifiedFocus.current) {
           const id = notifiedFocus.current;
+          notifiedFocus.current = null;
+          // Turned off since the notification went out: stay where you were.
+          if (!getPrefs().openNotifiedSession) return;
           updatePanes("main", (p) => activate(p, id));
           setSessionFilter("all");
           setView("focus");
           setTabFor(id, "terminal");
-          notifiedFocus.current = null;
         }
       }),
     ];

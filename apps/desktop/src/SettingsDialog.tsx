@@ -283,6 +283,12 @@ function NotificationsSection() {
           checked={prefs.notifyFinished}
           onChange={(on) => setPrefs({ notifyFinished: on })}
         />
+        <SwitchRow
+          title="Switch to the session from a notification"
+          desc="Coming back to Termlab after a notification shows the session it was about. Turn off to stay where you were."
+          checked={prefs.openNotifiedSession}
+          onChange={(on) => setPrefs({ openNotifiedSession: on })}
+        />
       </Group>
       <Group title="App icon">
         <SwitchRow
