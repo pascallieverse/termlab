@@ -56,7 +56,7 @@ export function LabelsButton({ sessionId }: { sessionId: string }) {
   const labels = store.labelsOf(sessionId);
   return (
     <button
-      className={`labels-btn${labels.length === 0 ? " empty" : ""}`}
+      className={`labels-btn${labels.length === 0 ? " is-empty" : ""}`}
       title="Edit this session's labels"
       onClick={() => store.setLabelsFor(sessionId)}
     >

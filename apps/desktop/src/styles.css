@@ -179,9 +179,10 @@ h1, h2, h3 { margin: 0; }
   display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px; margin: -2px;
   border: 0; border-radius: 999px; background: transparent; color: var(--faint); font-size: 12px;
 }
-.labels-btn.empty { padding: 2px 6px; margin: -2px -6px; }
-.labels-btn.empty:hover { color: var(--text); background: var(--hover); }
-.labels-btn:not(.empty):hover .label-chip { background: color-mix(in oklab, var(--label-color) 32%, transparent); }
+/* Not `.empty`: that is the app's centred empty state, which would stack the icon over the words. */
+.labels-btn.is-empty { padding: 2px 6px; margin: -2px -6px; white-space: nowrap; }
+.labels-btn.is-empty:hover { color: var(--text); background: var(--hover); }
+.labels-btn:not(.is-empty):hover .label-chip { background: color-mix(in oklab, var(--label-color) 32%, transparent); }
 
 /* The labels dialog: one field to find or create, the list below it. */
 .label-dialog-session { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
