@@ -23,11 +23,16 @@ const HOME: &str = "https://music.youtube.com/";
 /// Safari's own engine (WKWebView), so presenting it as Safari is accurate enough for that.
 const MOBILE_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
-/// Runs in the docked page before its own scripts. Three adjustments, no access to Termlab:
+/// Runs in the docked page before its own scripts. Four adjustments, no access to Termlab:
 ///
 /// - The page always counts as visible. YouTube Music's mobile site pauses when its page
 ///   goes to the background (the card collapsed, the window covered or minimised); as a
 ///   music player docked in a desktop app, it should keep playing, as the desktop site does.
+/// - The page always counts as held upright. The mobile site goes fullscreen when a phone is
+///   turned on its side while a song's page is open, and it decides that from the shape of
+///   its view: the sidebar slot is wider than it is tall, so moving a playing song there from
+///   the enlarged (phone-shaped) view took over the whole screen. Fullscreen itself isn't
+///   blocked.
 /// - No browser right-click menu (Open Link in New Window, Download Image, Reload, …) except
 ///   in text fields and on selected text. The page's own menus still open: they run first,
 ///   and only the native one is cancelled.
@@ -44,6 +49,17 @@ const PAGE_SETUP_JS: &str = r#"(() => {
     for (const type of ["visibilitychange", "webkitvisibilitychange"]) {
       window.addEventListener(type, (e) => e.stopImmediatePropagation(), true);
     }
+  } catch (e) {}
+
+  try {
+    const matchMedia = window.matchMedia;
+    window.matchMedia = function (query) {
+      // Never landscape, always portrait; the rest of the query is left as it is.
+      const upright = String(query)
+        .replace(/\(\s*orientation\s*:\s*landscape\s*\)/gi, "(max-width: 0px)")
+        .replace(/\(\s*orientation\s*:\s*portrait\s*\)/gi, "(min-width: 0px)");
+      return matchMedia.call(window, upright);
+    };
   } catch (e) {}
 
   window.addEventListener("contextmenu", (e) => {
