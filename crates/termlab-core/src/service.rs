@@ -1396,12 +1396,13 @@ impl Termlab {
         };
         let panel_driver = PanelDriver { pty: &pty };
         let Some(panel) = panel_driver.read()? else {
-            // No agent list: nothing but the main conversation to show.
+            // No agent list: nothing but the main conversation to show. Whether the agent
+            // stopped or the list is drawn in a way this doesn't read, the screen can't say.
             return if subagent.is_none() {
                 Ok(())
             } else {
-                Err(CoreError::InvalidInput(
-                    "Claude has no sub-agents running right now (that one has stopped)".into(),
+                Err(PanelDriver::unavailable(
+                    "Termlab can't find Claude's agent list on screen (that sub-agent may have just stopped)",
                 ))
             };
         };
@@ -1434,7 +1435,7 @@ impl Termlab {
             .iter()
             .enumerate()
             .filter(|(_, r)| r.contains(description.as_str()))
-            .map(|(i, _)| panel.above + i)
+            .map(|(i, _)| panel.index(i))
             .collect();
         candidates.push(guess);
         candidates.extend(1..panel.len());

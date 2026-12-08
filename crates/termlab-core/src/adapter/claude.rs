@@ -944,10 +944,14 @@ impl AgentAdapter for ClaudeAdapter {
 ///   ↑/↓ move it, Enter views that agent (the list keeps focus) and Esc goes back to the input.
 ///   Typing `x` in the list stops an agent, so keys are only sent while the screen shows
 ///   where the cursor is.
-/// - A long list scrolls, with `↑ N more` / `↓ N more` rows.
+/// - A long list scrolls, with `↑ N more` / `↓ N more` rows. Since 2.1.339 `main` stays on
+///   the first row while the agents scroll under it, and the count of those hidden sits at
+///   the right edge of its row instead (`◯ main            ↑ 1 more`).
+/// - Named teammates stay listed while they wait for work, with `idle` where the running
+///   ones show their time and tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPanel {
-    /// Agents hidden above the visible rows.
+    /// Agents hidden above the visible rows (under `main`, when it stays on the first row).
     pub above: usize,
     /// Agents hidden below the visible rows.
     pub below: usize,
@@ -970,6 +974,16 @@ impl AgentPanel {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Where the visible row `row` sits in the whole list. `main` is always first, also
+    /// when it stays on screen above a scrolled list.
+    pub fn index(&self, row: usize) -> usize {
+        if row == 0 && self.rows.first().is_some_and(|r| r == "main") {
+            0
+        } else {
+            self.above + row
+        }
     }
 }
 
@@ -1039,14 +1053,25 @@ pub fn claude_agent_panel(rows: &[String]) -> Option<AgentPanel> {
         if !text.starts_with(' ') {
             continue;
         }
-        let index = panel.above + panel.rows.len();
+        let mut text = text.trim();
+        let mut index = panel.above + panel.rows.len();
+        // A scrolled list keeps its first row (`main`) and counts the agents hidden under
+        // it at that row's right edge.
+        if panel.rows.is_empty()
+            && let Some(at) = text.rfind('↑')
+            && let Some(n) = more(&text[at..], '↑')
+        {
+            panel.above = n;
+            text = text[..at].trim_end();
+            index = 0;
+        }
         if viewed {
             panel.viewed = Some(index);
         }
         if has_cursor {
             panel.cursor = Some(index);
         }
-        panel.rows.push(text.trim().to_string());
+        panel.rows.push(text.to_string());
     }
     // The list always starts with `main`.
     if panel.rows.is_empty() || (panel.above == 0 && panel.rows[0] != "main") {
@@ -1132,6 +1157,48 @@ mod agent_panel_tests {
         assert_eq!((p.above, p.below, p.len()), (2, 1, 5));
         assert_eq!((p.viewed, p.cursor), (None, Some(2)));
         assert_eq!(p.label, None);
+    }
+
+    #[test]
+    fn main_stays_on_top_of_a_scrolled_list() {
+        // As drawn by 2.1.339: no `↑ N more` row, the count is on `main`'s row.
+        let rows = screen(&format!(
+            "──────────────────────────────────────────── @site-server ─\n❯ \n{RULE}\n\
+             \x20 week 27%\n\
+             \x20 enter to view · x to stop · ctrl+x ctrl+k to stop all agents\n\n\
+             \x20 ◯ main                                                ↑ 1 more\n\
+             \x20 ◯ rust-core        Rust runtime      1h 1m 46s · ↓ 229.1k tokens\n\
+             \x20 ◯ site-api         Site API                                 idle\n\
+             \x20 ⏺ site-server      Rust site server    19m 3s · ↓ 264.2k tokens\n\
+             ❯ ◯ general-purpose  Build load test      4m 5s · ↑ 92.8k tokens\n\
+             \x20 ↓ 4 more\n"
+        ));
+        let p = claude_agent_panel(&rows).unwrap();
+        assert_eq!((p.above, p.below, p.len()), (1, 4, 10));
+        assert_eq!(p.rows[0], "main");
+        assert_eq!((p.viewed, p.cursor), (Some(4), Some(5)));
+        assert_eq!((p.index(0), p.index(1), p.index(4)), (0, 2, 5));
+
+        let rows = screen(&format!(
+            "{RULE}\n❯ \n{RULE}\n\x20 ↑/↓ to select\n\n\
+             ❯ ⏺ main                                                ↑ 3 more\n\
+             \x20 ◯ general-purpose  Build load test      4m 5s · ↑ 92.8k tokens\n"
+        ));
+        let p = claude_agent_panel(&rows).unwrap();
+        assert_eq!((p.above, p.len()), (3, 5));
+        assert_eq!((p.viewed, p.cursor), (Some(0), Some(0)));
+    }
+
+    #[test]
+    fn a_row_of_its_own_counts_the_agents_above() {
+        let rows = screen(&format!(
+            "{RULE}\n❯ \n{RULE}\n\n\
+             \x20 ↑ 2 more\n\
+             \x20 ◯ general-purpose  Infra                 7s · ↑ 3 tokens\n"
+        ));
+        let p = claude_agent_panel(&rows).unwrap();
+        assert_eq!((p.above, p.len(), p.index(0)), (2, 3, 2));
+        assert!(p.rows[0].ends_with("↑ 3 tokens"));
     }
 
     #[test]
