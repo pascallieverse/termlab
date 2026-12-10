@@ -27,7 +27,7 @@ use crate::install::{AgentInstall, InstallAction, InstallState, Origin, homebrew
 use crate::model::{
     AgentId, Approval, ApprovalChoice, Billing, Folder, FolderId, Isolation, Millis,
     PermissionPreset, PlanUsage, PromptKind, SESSION_COLORS, SessionId, SessionOrigin,
-    SessionRecord, SessionStatus, SessionView, SubAgent, TermSize, Usage, now_ms,
+    SessionRecord, SessionStatus, SessionView, SubAgent, TermSize, Usage, UsageWindow, now_ms,
 };
 use crate::pty::{Attachment, ExitInfo, PtyProcess, SpawnSpec};
 use crate::scrollback::{self, DEFAULT_SCROLLBACK_BYTES, Scrollback};
@@ -294,6 +294,8 @@ pub struct Termlab {
     plan_usage: Mutex<HashMap<AgentId, PlanUsage>>,
     /// When each agent was last asked for them.
     plan_asked_at: Mutex<HashMap<AgentId, Millis>>,
+    /// The limits each session's status line last carried (see `apply_hook`).
+    status_line_limits: Mutex<HashMap<SessionId, Vec<UsageWindow>>>,
     config: TermlabConfig,
     events: broadcast::Sender<CoreEvent>,
     rt: Handle,
@@ -331,6 +333,7 @@ impl Termlab {
             not_offered: Mutex::new(HashMap::new()),
             plan_usage: Mutex::new(load_plan_usage(&config.dirs.plan_usage_path())),
             plan_asked_at: Mutex::new(HashMap::new()),
+            status_line_limits: Mutex::new(HashMap::new()),
             config,
             events,
             rt: Handle::current(),
@@ -2277,13 +2280,35 @@ impl Termlab {
         }
         // Claude Code's status line: it carries the plan limits, runs often, and isn't
         // something the session did, so it stays out of the status and the Timeline.
+        //
+        // Claude Code keeps the limits from its own last API answer and repeats them on every
+        // redraw, so an idle session keeps sending numbers that may be days old (after a
+        // limit reset it says 98% while the account is at 6%), and taken as new they'd flip
+        // the top bar back and forth with the active sessions' numbers. So a status line only
+        // counts when its limits differ from what the same session sent before: they only
+        // change on a fresh answer. The first limits a session is seen with only count when
+        // it had none before (its first answer); otherwise they may be old, and the next
+        // change or the periodic usage request brings the current ones.
         if msg.event.starts_with("StatusLine") {
-            let report = PlanReport {
-                windows: crate::adapter::claude_plan_windows(&msg.payload),
-                at: now_ms(),
-                ..PlanReport::default()
+            let windows = crate::adapter::claude_plan_windows(&msg.payload);
+            let fresh = {
+                let mut seen = self
+                    .status_line_limits
+                    .lock()
+                    .expect("status line limits lock");
+                match seen.insert(msg.session, windows.clone()) {
+                    Some(before) => before != windows,
+                    None => false,
+                }
             };
-            self.record_plan_usage(msg.agent, report, true);
+            if fresh {
+                let report = PlanReport {
+                    windows,
+                    at: now_ms(),
+                    ..PlanReport::default()
+                };
+                self.record_plan_usage(msg.agent, report, true);
+            }
             return;
         }
         let mut effect = hooks::interpret(msg);

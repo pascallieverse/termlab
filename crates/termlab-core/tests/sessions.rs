@@ -1449,6 +1449,58 @@ async fn claude_status_line_reports_plan_limits() {
     tl.shutdown();
 }
 
+/// An idle Claude Code session keeps redrawing its status line with the limits from its last
+/// API answer, which can be long out of date (after a limit reset: 98% while the account is
+/// at 6%). Repeating them mustn't win over a session that just got a fresh answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_claude_status_lines_dont_bring_back_old_limits() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let tl = open_termlab_with_hooks(data.path());
+    let folder = tl.add_folder(project.path()).unwrap();
+    let start = || {
+        tl.start_session(&start_req(folder.id, None), None)
+            .unwrap()
+            .record
+            .id
+    };
+    let (idle, active) = (start(), start());
+    let soon = (termlab_core::model::now_ms() / 1000) + 3600;
+    let week = |pct: u32| {
+        format!(
+            r#"{{"rate_limits":{{"seven_day":{{"used_percentage":{pct},"resets_at":{soon}}}}}}}"#
+        )
+    };
+    let weekly = || {
+        tl.plan_usage()
+            .first()
+            .and_then(|u| u.windows.first().map(|w| w.used_percentage))
+    };
+
+    // Both were running before Termlab saw them: the limits they first show may be old.
+    send_hook(&tl, idle, "StatusLine", &week(98)).await;
+    send_hook(&tl, active, "StatusLine", &week(98)).await;
+    // The active one gets an answer after the reset; the idle one keeps redrawing.
+    send_hook(&tl, active, "StatusLine", &week(6)).await;
+    wait_until("the fresh limits", || weekly() == Some(6.0)).await;
+    for _ in 0..3 {
+        send_hook(&tl, active, "StatusLine", &week(6)).await;
+        send_hook(&tl, idle, "StatusLine", &week(98)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(weekly(), Some(6.0));
+
+    // When the idle session gets an answer of its own, its numbers count again.
+    send_hook(&tl, idle, "StatusLine", &week(7)).await;
+    wait_until("the idle session's new limits", || weekly() == Some(7.0)).await;
+
+    for id in [idle, active] {
+        tl.stop(id).unwrap();
+        wait_for_exit_status(&tl, id, SessionStatus::Done).await;
+    }
+    tl.shutdown();
+}
+
 /// An agent installed with npm that knows a newer version is out, like Codex.
 #[cfg(unix)]
 struct NpmAdapter {
