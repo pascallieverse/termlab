@@ -1,36 +1,227 @@
 import { useCallback, useEffect, useState } from "react";
+import { api } from "./api";
 import { Icon } from "./ui";
 
-/** nekos.best serves safe-for-work anime art with the artist credited. */
-const API = "https://nekos.best/api/v2/neko";
 export const ANIME_KEY = "termlab.animeArt";
+const SOURCE_KEY = "termlab.animeArtSource";
+const SEARCH_KEY = "termlab.animeArtSearch";
+const CHANGE_EVENT = "termlab-anime-art";
 
 interface Art {
   url: string;
   artist: string | null;
 }
 
-/** Off unless turned on in Settings. */
-export function animeArtEnabled(): boolean {
+function read(key: string): string | null {
   try {
-    return localStorage.getItem(ANIME_KEY) === "on";
+    return localStorage.getItem(key);
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function setAnimeArtEnabled(on: boolean) {
+function write(key: string, value: string | null) {
   try {
-    localStorage.setItem(ANIME_KEY, on ? "on" : "off");
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
   } catch {
     // Storage unavailable: the setting lasts for this window only.
   }
-  window.dispatchEvent(new Event("termlab-anime-art"));
+  window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+/** nekos.best serves safe-for-work anime art with the artist credited, in a few categories. */
+async function nekosBest(category: string): Promise<Art> {
+  const r = await fetch(`https://nekos.best/api/v2/${category}`);
+  const data = (await r.json()) as { results?: { url: string; artist_name?: string }[] };
+  const pick = data.results?.[0];
+  if (!pick) throw new Error("no image");
+  return { url: pick.url, artist: pick.artist_name ?? null };
+}
+
+interface DanbooruPost {
+  id: number;
+  rating?: string;
+  file_ext?: string;
+  large_file_url?: string;
+  tag_string?: string;
+  tag_string_artist?: string;
+}
+
+/** The filters found nothing. */
+class NoMatch extends Error {}
+
+/** Posts scoring above this are asked for first, to keep the quality up. */
+const GOOD_SCORE = 20;
+const PAGE_SIZE = 100;
+/** Danbooru serves no page after this one. */
+const LAST_PAGE = 1000;
+/** Most filters a search may have. */
+export const MAX_FILTERS = 6;
+
+/** Matching posts not shown yet, per search: "Show another" takes the next without asking Danbooru again. */
+const pools = new Map<string, DanbooruPost[]>();
+const counts = new Map<string, number>();
+
+/** Danbooru answers in JSON; an error answer (e.g. a refused search) counts as nothing found. */
+function parse<T>(raw: string): T | null {
+  try {
+    const value = JSON.parse(raw) as T & { success?: boolean };
+    return value && value.success === false ? null : value;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a post may be shown: rated general, an image, and passing the filters Danbooru didn't apply. */
+function fits(post: DanbooruPost, filters: string[]): boolean {
+  if (post.rating !== "g" || !post.large_file_url || !["jpg", "png", "webp"].includes(post.file_ext ?? "")) return false;
+  const tags = new Set((post.tag_string ?? "").split(" "));
+  return filters.every((f) => (f.startsWith("-") ? !tags.has(f.slice(1)) : tags.has(f)));
+}
+
+function shuffle<T>(list: T[]): T[] {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+/**
+ * A random Danbooru picture with every filter (a tag, or "-tag" for pictures without it).
+ * Danbooru's "general" rating is its strictest (nothing suggestive): only those posts are
+ * asked for, and each is checked for it too. Comics are left out (unreadable at sidebar size).
+ *
+ * Guests may search two tags at a time, so Danbooru gets the two that narrow it down most
+ * (tags to have before tags to leave out) and the rest are checked here, on a random page
+ * of 100 posts. A search with nothing above the score floor falls back to everything it
+ * finds. Danbooru is asked by the app, not the web view (see `danbooru_posts`).
+ */
+async function danbooru(filters: string[]): Promise<Art> {
+  const all = filters.includes("-comic") ? filters : [...filters, "-comic"];
+  const asked = [...all.filter((f) => !f.startsWith("-")), ...all.filter((f) => f.startsWith("-"))].slice(0, 2);
+  const checked = all.filter((f) => !asked.includes(f));
+  for (const minScore of [GOOD_SCORE, 0]) {
+    const key = JSON.stringify([asked, checked, minScore]);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let pool = pools.get(key);
+      if (!pool?.length) {
+        const countKey = JSON.stringify([asked, minScore]);
+        let count = counts.get(countKey);
+        if (count === undefined) {
+          count = parse<{ counts?: { posts?: number } }>(await api.danbooruCount(asked, minScore))?.counts?.posts ?? 0;
+          counts.set(countKey, count);
+        }
+        if (count === 0) break;
+        const pages = Math.min(LAST_PAGE, Math.ceil(count / PAGE_SIZE));
+        const page = 1 + Math.floor(Math.random() * pages);
+        const posts = parse<DanbooruPost[]>(await api.danbooruPosts(asked, minScore, page)) ?? [];
+        pool = shuffle(posts.filter((p) => fits(p, checked)));
+        pools.set(key, pool);
+        // Every match was on that one page: asking again finds nothing new.
+        if (!pool.length && pages === 1) break;
+      }
+      const post = pool.pop();
+      if (post) {
+        const artists = (post.tag_string_artist ?? "").split(" ").filter(Boolean).map((a) => a.replace(/_/g, " "));
+        return { url: post.large_file_url!, artist: artists.length ? artists.join(", ") : null };
+      }
+    }
+  }
+  throw new NoMatch();
+}
+
+/** Sources; only Danbooru can be searched. */
+export const ANIME_SOURCES = [
+  { value: "danbooru", label: "Danbooru", fetch: danbooru },
+  { value: "waifu", label: "Waifus", fetch: () => nekosBest("waifu") },
+  { value: "husbando", label: "Husbandos", fetch: () => nekosBest("husbando") },
+  { value: "neko", label: "Catgirls", fetch: () => nekosBest("neko") },
+] as const;
+
+export interface TagSuggestion {
+  /** The tag as Danbooru writes it (underscores). */
+  value: string;
+  /** As people read it (spaces). */
+  label: string;
+  kind: string;
+  count: number;
+}
+
+const TAG_KINDS: Record<number, string> = { 0: "Tag", 1: "Artist", 3: "Series", 4: "Character", 5: "Meta" };
+
+/** Danbooru's tags for what's typed so far, most used first. */
+export async function danbooruTagSuggestions(query: string): Promise<TagSuggestion[]> {
+  const raw = JSON.parse(await api.danbooruAutocomplete(query)) as unknown;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((t): t is { value: string; label: string; category: number; post_count: number } => typeof t?.value === "string")
+    .map((t) => ({ value: t.value, label: t.label ?? t.value, kind: TAG_KINDS[t.category] ?? "Tag", count: t.post_count ?? 0 }));
+}
+
+export type AnimeSource = (typeof ANIME_SOURCES)[number]["value"];
+
+/** Off unless turned on in Settings. */
+export function animeArtEnabled(): boolean {
+  return read(ANIME_KEY) === "on";
+}
+
+export function setAnimeArtEnabled(on: boolean) {
+  write(ANIME_KEY, on ? "on" : "off");
+}
+
+/** Catgirls, the only source there used to be, unless another was picked. */
+export function animeArtSource(): AnimeSource {
+  const saved = read(SOURCE_KEY);
+  return ANIME_SOURCES.find((s) => s.value === saved)?.value ?? "neko";
+}
+
+export function setAnimeArtSource(source: AnimeSource) {
+  write(SOURCE_KEY, source);
+}
+
+/** The Danbooru filters: tags pictures must have, or "-tag" for ones they mustn't. None: any picture. */
+export function animeArtFilters(): string[] {
+  const saved = read(SEARCH_KEY);
+  if (!saved) return [];
+  try {
+    const list = JSON.parse(saved) as unknown;
+    return Array.isArray(list) ? list.filter((t): t is string => typeof t === "string").slice(0, MAX_FILTERS) : [];
+  } catch {
+    return [saved]; // A single tag, as the search was first stored.
+  }
+}
+
+export function setAnimeArtFilters(filters: string[]) {
+  write(SEARCH_KEY, filters.length ? JSON.stringify(filters) : null);
+}
+
+const PROBLEM_EVENT = "termlab-anime-art-problem";
+let problem: string | null = null;
+
+/** Why the filters show no picture, for Settings; null when they do (or aren't in use). */
+export function animeArtProblem(): string | null {
+  return problem;
+}
+
+export function onAnimeArtProblem(listener: () => void): () => void {
+  window.addEventListener(PROBLEM_EVENT, listener);
+  return () => window.removeEventListener(PROBLEM_EVENT, listener);
+}
+
+function setProblem(next: string | null) {
+  if (next === problem) return;
+  problem = next;
+  window.dispatchEvent(new Event(PROBLEM_EVENT));
 }
 
 /** A random anime picture for the sidebar's empty space. Hides itself when offline. */
 export function AnimeCard() {
   const [enabled, setEnabled] = useState(animeArtEnabled);
+  const [source, setSource] = useState(animeArtSource);
+  // As text, so an unchanged list is the same value.
+  const [search, setSearch] = useState(() => JSON.stringify(animeArtFilters()));
   const [art, setArt] = useState<Art | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -38,26 +229,39 @@ export function AnimeCard() {
   const next = useCallback(async () => {
     setLoaded(false);
     try {
-      const r = await fetch(API);
-      const data = (await r.json()) as { results?: { url: string; artist_name?: string }[] };
-      const pick = data.results?.[0];
-      if (!pick) throw new Error("no image");
-      setArt({ url: pick.url, artist: pick.artist_name ?? null });
+      const filters = source === "danbooru" ? (JSON.parse(search) as string[]) : [];
+      const pick = await ANIME_SOURCES.find((s) => s.value === source)!.fetch(filters);
+      // A slower answer for a source or search that was since changed is dropped.
+      if (animeArtSource() !== source || JSON.stringify(animeArtFilters()) !== search) return;
+      setArt(pick);
       setFailed(false);
-    } catch {
+      setProblem(null);
+    } catch (e) {
       setFailed(true);
+      setProblem(e instanceof NoMatch && search !== "[]" ? "No pictures have all of these tags." : null);
     }
-  }, []);
+  }, [source, search]);
 
   useEffect(() => {
-    const onChange = () => setEnabled(animeArtEnabled());
-    window.addEventListener("termlab-anime-art", onChange);
-    return () => window.removeEventListener("termlab-anime-art", onChange);
+    const onChange = () => {
+      setEnabled(animeArtEnabled());
+      setSource(animeArtSource());
+      setSearch(JSON.stringify(animeArtFilters()));
+    };
+    window.addEventListener(CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(CHANGE_EVENT, onChange);
   }, []);
 
+  // A new source or search shows its own picture straight away; turning the art back on tries again.
   useEffect(() => {
-    if (enabled && !art) void next();
-  }, [enabled, art, next]);
+    setArt(null);
+    setFailed(false);
+    setProblem(null);
+  }, [source, search, enabled]);
+
+  useEffect(() => {
+    if (enabled && !art && !failed) void next();
+  }, [enabled, art, failed, next]);
 
   if (!enabled || failed || !art) return null;
 

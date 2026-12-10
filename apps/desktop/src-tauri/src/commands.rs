@@ -448,6 +448,101 @@ pub async fn youtube_live_video(channel: String) -> CmdResult<Option<String>> {
     Ok(canonical_video_id(&String::from_utf8_lossy(&out.stdout)))
 }
 
+/// Danbooru, for the sidebar's anime art. Asked from here rather than from the web view:
+/// Danbooru's Cloudflare answers the web view's requests with a challenge page, while plain
+/// clients get through. Returns Danbooru's JSON as it came (an error object when nothing matched).
+async fn danbooru(endpoint: &str, params: &[(&str, &str)]) -> CmdResult<String> {
+    let mut curl = tokio::process::Command::new(CURL);
+    curl.args([
+        "-s",
+        "--max-time",
+        "10",
+        "-A",
+        concat!("Termlab/", env!("CARGO_PKG_VERSION")),
+        "-G",
+    ]);
+    for (name, value) in params {
+        // "name=value": curl encodes the value as it is (no "@file" reading in this form).
+        curl.arg("--data-urlencode").arg(format!("{name}={value}"));
+    }
+    curl.arg(format!("https://danbooru.donmai.us/{endpoint}.json"));
+    // Without this a console window flashes up on Windows (`CREATE_NO_WINDOW`).
+    #[cfg(windows)]
+    curl.creation_flags(0x0800_0000);
+    let out = curl
+        .output()
+        .await
+        .map_err(|e| format!("couldn't reach Danbooru: {e}"))?;
+    if !out.status.success() {
+        return Err("Danbooru didn't answer".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The one tag a picture search may add, or why not. A tag that could widen the search past
+/// Danbooru's strictest rating (a `rating:` term, or an `~` "or" group) is refused.
+fn art_search_tag(tag: &str) -> Result<&str, String> {
+    let tag = tag.trim();
+    if tag.is_empty() || tag.len() > 100 || tag.chars().any(char::is_whitespace) {
+        return Err("a search is one Danbooru tag".into());
+    }
+    if tag.starts_with('~') || tag.to_ascii_lowercase().contains("rating:") {
+        return Err("that search isn't allowed".into());
+    }
+    Ok(tag)
+}
+
+/// Danbooru's search for the art: posts rated "general" (its strictest rating: nothing
+/// suggestive) scoring above `min_score`, with up to two more tags. Danbooru lets guests
+/// search two tags at a time (`rating:` and `score:` don't count); the app checks any
+/// further filters on the posts itself.
+fn art_query(tags: &[String], min_score: u32) -> Result<String, String> {
+    if tags.len() > 2 {
+        return Err("Danbooru searches two tags at a time".into());
+    }
+    let mut query = format!("rating:g score:>{min_score}");
+    for tag in tags {
+        query.push(' ');
+        query.push_str(art_search_tag(tag)?);
+    }
+    Ok(query)
+}
+
+/// How many posts the art search finds, as Danbooru's JSON (`{"counts":{"posts":n}}`).
+#[tauri::command]
+pub async fn danbooru_count(tags: Vec<String>, min_score: u32) -> CmdResult<String> {
+    let query = art_query(&tags, min_score)?;
+    danbooru("counts/posts", &[("tags", &query)]).await
+}
+
+/// One page (100 posts, newest first) of the art search, as Danbooru's JSON. Danbooru serves
+/// pages 1 to 1000.
+#[tauri::command]
+pub async fn danbooru_posts(tags: Vec<String>, min_score: u32, page: u32) -> CmdResult<String> {
+    let query = art_query(&tags, min_score)?;
+    let page = page.clamp(1, 1000).to_string();
+    danbooru(
+        "posts",
+        &[("tags", &query), ("limit", "100"), ("page", &page)],
+    )
+    .await
+}
+
+/// Danbooru's tag suggestions for what's typed so far in the art search.
+#[tauri::command]
+pub async fn danbooru_autocomplete(query: String) -> CmdResult<String> {
+    let query: String = query.trim().chars().take(100).collect();
+    danbooru(
+        "autocomplete",
+        &[
+            ("search[query]", &query),
+            ("search[type]", "tag_query"),
+            ("limit", "8"),
+        ],
+    )
+    .await
+}
+
 fn canonical_video_id(html: &str) -> Option<String> {
     const PREFIX: &str = r#"<link rel="canonical" href="https://www.youtube.com/watch?v="#;
     let rest = &html[html.find(PREFIX)? + PREFIX.len()..];
@@ -460,7 +555,35 @@ fn canonical_video_id(html: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_video_id, parse_volume_settings};
+    use super::{art_query, art_search_tag, canonical_video_id, parse_volume_settings};
+
+    #[test]
+    fn art_search_is_one_tag_that_keeps_the_rating() {
+        assert_eq!(art_search_tag(" frieren "), Ok("frieren"));
+        assert_eq!(art_search_tag("-cat_ears"), Ok("-cat_ears"));
+        assert_eq!(
+            art_search_tag("re:zero_kara_hajimeru_isekai_seikatsu"),
+            Ok("re:zero_kara_hajimeru_isekai_seikatsu")
+        );
+        assert!(art_search_tag("").is_err());
+        assert!(art_search_tag("two tags").is_err());
+        assert!(art_search_tag("rating:e").is_err());
+        assert!(art_search_tag("-Rating:g").is_err());
+        assert!(art_search_tag("~rating:q").is_err());
+        assert!(art_search_tag("~solo").is_err());
+    }
+
+    #[test]
+    fn art_query_keeps_the_rating_and_two_tags() {
+        let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(art_query(&[], 20).as_deref(), Ok("rating:g score:>20"));
+        assert_eq!(
+            art_query(&tags(&["frieren", "-comic"]), 0).as_deref(),
+            Ok("rating:g score:>0 frieren -comic")
+        );
+        assert!(art_query(&tags(&["a", "b", "c"]), 0).is_err());
+        assert!(art_query(&tags(&["frieren", "rating:e"]), 0).is_err());
+    }
 
     #[test]
     fn reads_the_system_volume() {

@@ -485,6 +485,12 @@ export const api = {
   stationStop: () => invoke<null>("station_stop"),
   /** The video a YouTube channel is live-streaming now (for the sidebar's music stations). */
   youtubeLiveVideo: (channel: string) => invoke<string | null>("youtube_live_video", { channel }),
+  /** How many general-rated Danbooru posts have up to two more tags, as Danbooru's JSON (asked natively: see commands.rs). */
+  danbooruCount: (tags: string[], minScore: number) => invoke<string>("danbooru_count", { tags, minScore }),
+  /** A page of 100 of those posts, as Danbooru's JSON. */
+  danbooruPosts: (tags: string[], minScore: number, page: number) => invoke<string>("danbooru_posts", { tags, minScore, page }),
+  /** Danbooru's tag suggestions for a partly typed search, as Danbooru's JSON. */
+  danbooruAutocomplete: (query: string) => invoke<string>("danbooru_autocomplete", { query }),
   /** The computer's output volume, 0 to 100; null where it can't be read. */
   systemVolume: () => invoke<number | null>("system_volume"),
   setSystemVolume: (volume: number) => invoke<null>("set_system_volume", { volume }),

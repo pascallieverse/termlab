@@ -5,10 +5,11 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { getVersion } from "@tauri-apps/api/app";
 import { PERMISSIONS, defaultPermission, setDefaultPermission } from "./agents";
 import { api, type AgentAction, type AgentId, type AgentInfo, type AgentInstall, type PermissionPreset } from "./api";
-import { animeArtEnabled, setAnimeArtEnabled } from "./AnimeCard";
+import { AnimeArtSearch } from "./AnimeArtSearch";
+import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, setAnimeArtSource } from "./AnimeCard";
 import { Dialog } from "./Dialog";
 import { RemoteSection } from "./RemoteSection";
-import { musicEnabled, setMusicEnabled } from "./MusicCard";
+import { musicBigArt, musicEnabled, setMusicBigArt, setMusicEnabled } from "./MusicCard";
 import {
   DEFAULT_PREFS,
   FONT_SIZE_RANGE,
@@ -304,7 +305,9 @@ function NotificationsSection() {
 
 function AppearanceSection() {
   const [music, setMusic] = useState(musicEnabled);
+  const [bigArt, setBigArt] = useState(musicBigArt);
   const [anime, setAnime] = useState(animeArtEnabled);
+  const [animeSource, setAnimeSource] = useState(animeArtSource);
   return (
     <>
       <Group
@@ -315,7 +318,7 @@ function AppearanceSection() {
           <ThemePicker />
         </div>
       </Group>
-      <Group title="Sidebar">
+      <Group title="Music">
         <SwitchRow
           title="YouTube Music player"
           desc="Lofi and other radio stations at the bottom of the sidebar."
@@ -325,15 +328,59 @@ function AppearanceSection() {
             setMusicEnabled(on);
           }}
         />
+        {music && (
+          <SwitchRow
+            title="Large cover art"
+            desc="The song's cover, or the station's video, full width above the controls."
+            checked={bigArt}
+            onChange={(on) => {
+              setBigArt(on);
+              setMusicBigArt(on);
+            }}
+          />
+        )}
+      </Group>
+      <Group title="Anime art">
         <SwitchRow
-          title="Anime art"
-          desc="A random picture in the sidebar's empty space, from nekos.best."
+          title="Show anime art"
+          desc="A random picture in the sidebar's empty space."
           checked={anime}
           onChange={(on) => {
             setAnime(on);
             setAnimeArtEnabled(on);
           }}
         />
+        {anime && (
+          <Row
+            title="Art from"
+            labelId="st-anime-source"
+            desc={animeSource === "danbooru" ? "Only what Danbooru rates general, its strictest rating" : "Picked by nekos.best"}
+          >
+            <Segmented
+              labelledBy="st-anime-source"
+              value={animeSource}
+              options={ANIME_SOURCES}
+              onChange={(v) => {
+                setAnimeSource(v);
+                setAnimeArtSource(v);
+              }}
+            />
+          </Row>
+        )}
+        {anime && animeSource === "danbooru" && (
+          <div className="settings-row art-search-row">
+            <div className="settings-row-text">
+              <span className="settings-row-title" id="st-anime-search">
+                Filters
+              </span>
+              <span className="muted small">
+                Characters, series, artists or other tags; pictures have all of them. Type "-" before a tag to leave it out.
+                Tab finishes a suggestion.
+              </span>
+            </div>
+            <AnimeArtSearch labelledBy="st-anime-search" />
+          </div>
+        )}
       </Group>
     </>
   );

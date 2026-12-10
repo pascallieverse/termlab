@@ -19,6 +19,7 @@ const SOURCE_KEY = "termlab.music.source";
 const OPEN_KEY = "termlab.music.open";
 const VOLUME_KEY = "termlab.music.volume";
 const STATION_KEY = "termlab.music.station";
+const BIG_ART_KEY = "termlab.music.bigArt";
 /** The docked page is drawn at this scale: YouTube Music's mobile layout, laid out about
  *  1.6x wider than the slot (roughly a phone's width) and shrunk to fit. */
 const DOCK_ZOOM = 0.62;
@@ -154,6 +155,16 @@ export function setMusicEnabled(on: boolean) {
   window.dispatchEvent(new Event(MUSIC_EVENT));
 }
 
+/** YouTube Music's cover (or a station's video) full width above the controls, instead of small beside them. Off unless turned on. */
+export function musicBigArt(): boolean {
+  return read(BIG_ART_KEY) === "on";
+}
+
+export function setMusicBigArt(on: boolean) {
+  write(BIG_ART_KEY, on ? "on" : "off");
+  window.dispatchEvent(new Event(MUSIC_EVENT));
+}
+
 function savedSource(): MusicSource | null {
   try {
     const s = JSON.parse(read(SOURCE_KEY) ?? "null") as MusicSource | null;
@@ -201,6 +212,7 @@ const BUFFERING = 3;
 
 export function MusicCard() {
   const [enabled, setEnabled] = useState(musicEnabled);
+  const [bigArt, setBigArt] = useState(musicBigArt);
   const [source, setSource] = useState<MusicSource | null>(savedSource);
   const [active, setActive] = useState(false); // the player is loaded (and audible)
   const [open, setOpen] = useState(() => read(OPEN_KEY) === "1");
@@ -358,7 +370,10 @@ export function MusicCard() {
   };
 
   useEffect(() => {
-    const on = () => setEnabled(musicEnabled());
+    const on = () => {
+      setEnabled(musicEnabled());
+      setBigArt(musicBigArt());
+    };
     window.addEventListener(MUSIC_EVENT, on);
     return () => window.removeEventListener(MUSIC_EVENT, on);
   }, []);
@@ -525,6 +540,11 @@ export function MusicCard() {
 
   // The YouTube Music window drives the card unless a station is playing here.
   const fromYtm = !active && ytm !== null;
+  // YouTube Music's cover, or a station's video, full width above the controls. Not while
+  // YouTube Music itself is docked in the open card (it shows the cover already), and the
+  // open card shows a station's video large anyway.
+  const wideCover =
+    bigArt && ((fromYtm && !!ytm.artwork && !(open && tab === "ytm")) || (active && !!source && !open));
   const playing = fromYtm ? ytm.playing : active && (state === PLAYING || state === BUFFERING);
   const canSkip =
     fromYtm || (active && (source?.kind === "playlist" || (source?.kind === "video" && !!source.list)));
@@ -570,7 +590,7 @@ export function MusicCard() {
 
   return (
     <section
-      className={`music-card${open ? " open" : ""}${active ? " active" : ""}${fromYtm ? " ytm" : ""}`}
+      className={`music-card${open ? " open" : ""}${active ? " active" : ""}${fromYtm ? " ytm" : ""}${wideCover ? " wide-cover" : ""}`}
       aria-label="Music"
     >
       <div className="music-player">

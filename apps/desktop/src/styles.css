@@ -510,6 +510,12 @@ h1, h2, h3 { margin: 0; }
 .music-card.ytm .music-body { grid-column: 1 / -1; }
 .music-cover { flex: 1; padding: 0; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .music-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* "Large cover art": YouTube Music's cover, or a station's video, full width above the song
+   and controls. The cover is capped in height so a short window keeps room for the session
+   list (the square is cropped to fit then). */
+.music-card.wide-cover, .music-card.ytm.wide-cover { grid-template-columns: minmax(0, 1fr); }
+.music-card.ytm.wide-cover .music-player { width: 100%; height: auto; aspect-ratio: 1; max-height: 34vh; }
+.music-card.active.wide-cover .music-player { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 .music-tabs { display: flex; align-items: center; gap: 6px; }
 .ytm-nav { display: flex; align-items: center; gap: 1px; flex: none; }
 .ytm-nav .icon-btn.small { width: 26px; height: 26px; }
@@ -961,6 +967,46 @@ legend.label { margin-bottom: 8px; }
 .stepper output { min-width: 44px; text-align: center; font-size: 12px; color: var(--text); }
 .stepper .icon-btn:disabled { opacity: 0.4; }
 .settings-row-control .segmented button { min-height: 28px; font-size: 12px; }
+
+/* Settings → Anime art → Search: a field with Danbooru's tag suggestions below it, in the
+   card's flow (the card clips anything that would hang over its edge). */
+.art-search-row { flex-direction: column; align-items: stretch; gap: 10px; }
+.art-search { display: flex; flex-direction: column; gap: 4px; }
+.art-search-field { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 36px; padding: 0 0 0 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--faint); }
+.art-search-field:focus-within { border-color: var(--focus-border); }
+.art-search-field .icon-btn.small { margin-right: 4px; }
+.art-search-input { position: relative; flex: 1; min-width: 120px; display: grid; }
+.art-search-input > * { grid-area: 1 / 1; }
+.art-search-input .input { height: 34px; padding: 0; border: 0; background: transparent; position: relative; }
+.art-search-input .input, .art-search-ghost { font-family: inherit; font-size: 13px; letter-spacing: normal; }
+/* The rest of the suggestion, drawn under the transparent field at the same place as its text. */
+.art-search-ghost {
+  align-self: center; white-space: pre; overflow: hidden; color: var(--faint);
+  pointer-events: none;
+}
+.art-search-ghost > span { color: transparent; }
+.art-search-chips { display: contents; list-style: none; }
+.art-chip {
+  display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px 0 9px; border-radius: 999px;
+  background: var(--active); color: var(--text); font-size: 12px; max-width: 100%;
+}
+.art-chip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-chip.excluded { background: transparent; border: 1px dashed var(--border-strong); color: var(--muted); }
+.art-chip button {
+  display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--faint); cursor: pointer;
+}
+.art-chip button:hover { background: var(--hover); color: var(--text); }
+.art-search-not { color: var(--faint); }
+.art-search-problem { margin: 0; color: var(--amber-text); }
+.art-search-list { display: flex; flex-direction: column; gap: 1px; }
+.art-search-option {
+  display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 10px; border-radius: 6px; cursor: pointer;
+}
+.art-search-option.is-active { background: var(--row-hover); }
+.art-search-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-search-kind, .art-search-count { font-size: 11.5px; color: var(--faint); }
+.art-search-count { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
 
 .term-preview {
   padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border-strong); white-space: pre; overflow: hidden;
