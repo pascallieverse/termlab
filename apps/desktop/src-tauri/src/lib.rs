@@ -72,7 +72,6 @@ pub fn run() {
             commands::restart_daemon,
             commands::open_in_terminal,
             commands::youtube_live_video,
-            commands::danbooru_count,
             commands::danbooru_posts,
             commands::danbooru_autocomplete,
             commands::open_external,

@@ -508,22 +508,26 @@ fn art_query(tags: &[String], min_score: u32) -> Result<String, String> {
     Ok(query)
 }
 
-/// How many posts the art search finds, as Danbooru's JSON (`{"counts":{"posts":n}}`).
+/// Up to `limit` posts (at most 100) of the art search, as Danbooru's JSON. `page` is a
+/// cursor: "b<id>" for the posts just below that id (newest first), "a<id>" for those just
+/// above it (oldest first). Numbered pages aren't offered: past a few hundred pages Danbooru
+/// times guests out, while a cursor is as quick at any depth.
 #[tauri::command]
-pub async fn danbooru_count(tags: Vec<String>, min_score: u32) -> CmdResult<String> {
+pub async fn danbooru_posts(
+    tags: Vec<String>,
+    min_score: u32,
+    page: String,
+    limit: u32,
+) -> CmdResult<String> {
     let query = art_query(&tags, min_score)?;
-    danbooru("counts/posts", &[("tags", &query)]).await
-}
-
-/// One page (100 posts, newest first) of the art search, as Danbooru's JSON. Danbooru serves
-/// pages 1 to 1000.
-#[tauri::command]
-pub async fn danbooru_posts(tags: Vec<String>, min_score: u32, page: u32) -> CmdResult<String> {
-    let query = art_query(&tags, min_score)?;
-    let page = page.clamp(1, 1000).to_string();
+    let cursor = page.strip_prefix(['a', 'b']).unwrap_or("");
+    if cursor.is_empty() || cursor.len() > 12 || !cursor.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("not a Danbooru page".into());
+    }
+    let limit = limit.clamp(1, 100).to_string();
     danbooru(
         "posts",
-        &[("tags", &query), ("limit", "100"), ("page", &page)],
+        &[("tags", &query), ("limit", &limit), ("page", &page)],
     )
     .await
 }

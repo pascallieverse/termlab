@@ -186,13 +186,10 @@ export function install() {
       if (cmd === "detach_session" || cmd === "open_in_terminal" || cmd === "youtube_live_video") return null;
       if (cmd === "system_volume") return 24;
       // The real Danbooru, asked from the browser (the app asks it natively).
-      if (cmd === "danbooru_count" || cmd === "danbooru_posts") {
+      if (cmd === "danbooru_posts") {
         const tags = [`rating:g score:>${a.minScore}`, ...(a.tags as string[])].join(" ");
-        const q =
-          cmd === "danbooru_count"
-            ? `counts/posts.json?${new URLSearchParams({ tags })}`
-            : `posts.json?${new URLSearchParams({ tags, limit: "100", page: String(a.page) })}`;
-        return fetch(`https://danbooru.donmai.us/${q}`).then((r) => r.text());
+        const q = new URLSearchParams({ tags, limit: String(a.limit), page: a.page as string });
+        return fetch(`https://danbooru.donmai.us/posts.json?${q}`).then((r) => r.text());
       }
       if (cmd === "danbooru_autocomplete") {
         const q = new URLSearchParams({ "search[query]": a.query as string, "search[type]": "tag_query", limit: "8" });

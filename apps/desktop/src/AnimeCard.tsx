@@ -53,17 +53,17 @@ class NoMatch extends Error {}
 
 /** Posts scoring above this are asked for first, to keep the quality up. */
 const GOOD_SCORE = 20;
-const PAGE_SIZE = 100;
-/** Danbooru serves no page after this one. */
-const LAST_PAGE = 1000;
+/** Higher than any post id: the cursor for the newest posts. */
+const NEWEST = 2147483647;
 /** Most filters a search may have. */
 export const MAX_FILTERS = 6;
 
 /** Matching posts not shown yet, per search: "Show another" takes the next without asking Danbooru again. */
 const pools = new Map<string, DanbooruPost[]>();
-const counts = new Map<string, number>();
+/** Ids of the oldest and newest post each search finds; null when it finds none. */
+const ranges = new Map<string, [number, number] | null>();
 
-/** Danbooru answers in JSON; an error answer (e.g. a refused search) counts as nothing found. */
+/** Danbooru answers in JSON; null for an error answer (a refused search, or one that timed out). */
 function parse<T>(raw: string): T | null {
   try {
     const value = JSON.parse(raw) as T & { success?: boolean };
@@ -71,6 +71,24 @@ function parse<T>(raw: string): T | null {
   } catch {
     return null;
   }
+}
+
+/** Posts from just below ("b<id>") or above ("a<id>") an id. Throws when Danbooru gave no list. */
+async function postsAt(asked: string[], minScore: number, page: string, limit: number): Promise<DanbooruPost[]> {
+  const posts = parse<DanbooruPost[]>(await api.danbooruPosts(asked, minScore, page, limit));
+  if (!Array.isArray(posts)) throw new Error("Danbooru didn't answer");
+  return posts;
+}
+
+/** The ids the search's posts lie between, asked once per search. */
+async function idRange(asked: string[], minScore: number): Promise<[number, number] | null> {
+  const key = JSON.stringify([asked, minScore]);
+  if (!ranges.has(key)) {
+    const [newest] = await postsAt(asked, minScore, `b${NEWEST}`, 1);
+    const [oldest] = newest ? await postsAt(asked, minScore, "a0", 1) : [];
+    ranges.set(key, newest && oldest ? [oldest.id, newest.id] : null);
+  }
+  return ranges.get(key)!;
 }
 
 /** Whether a post may be shown: rated general, an image, and passing the filters Danbooru didn't apply. */
@@ -94,9 +112,11 @@ function shuffle<T>(list: T[]): T[] {
  * asked for, and each is checked for it too. Comics are left out (unreadable at sidebar size).
  *
  * Guests may search two tags at a time, so Danbooru gets the two that narrow it down most
- * (tags to have before tags to leave out) and the rest are checked here, on a random page
- * of 100 posts. A search with nothing above the score floor falls back to everything it
- * finds. Danbooru is asked by the app, not the web view (see `danbooru_posts`).
+ * (tags to have before tags to leave out) and the rest are checked here, on the 100 posts
+ * just below a random id between the search's oldest and newest post. (Random page numbers
+ * don't work: Danbooru times guests out a few hundred pages deep.) A search with nothing
+ * above the score floor falls back to everything it finds. Danbooru is asked by the app,
+ * not the web view (see `danbooru_posts`).
  */
 async function danbooru(filters: string[]): Promise<Art> {
   const all = filters.includes("-comic") ? filters : [...filters, "-comic"];
@@ -107,20 +127,12 @@ async function danbooru(filters: string[]): Promise<Art> {
     for (let attempt = 0; attempt < 3; attempt++) {
       let pool = pools.get(key);
       if (!pool?.length) {
-        const countKey = JSON.stringify([asked, minScore]);
-        let count = counts.get(countKey);
-        if (count === undefined) {
-          count = parse<{ counts?: { posts?: number } }>(await api.danbooruCount(asked, minScore))?.counts?.posts ?? 0;
-          counts.set(countKey, count);
-        }
-        if (count === 0) break;
-        const pages = Math.min(LAST_PAGE, Math.ceil(count / PAGE_SIZE));
-        const page = 1 + Math.floor(Math.random() * pages);
-        const posts = parse<DanbooruPost[]>(await api.danbooruPosts(asked, minScore, page)) ?? [];
-        pool = shuffle(posts.filter((p) => fits(p, checked)));
+        const range = await idRange(asked, minScore);
+        if (!range) break;
+        const [oldest, newest] = range;
+        const below = oldest + 1 + Math.floor(Math.random() * (newest - oldest + 1));
+        pool = shuffle((await postsAt(asked, minScore, `b${below}`, 100)).filter((p) => fits(p, checked)));
         pools.set(key, pool);
-        // Every match was on that one page: asking again finds nothing new.
-        if (!pool.length && pages === 1) break;
       }
       const post = pool.pop();
       if (post) {
