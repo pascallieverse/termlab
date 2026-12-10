@@ -100,6 +100,8 @@ jobs:
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ github.ref_name }}
           releaseDraft: true
+          # The signatures are already in latest.json, the only thing the updater reads.
+          uploadUpdaterSignatures: false
           args: ${{ env.BUILD_CONFIG }} --target ${{ matrix.target }}
 
       # Without a Developer ID: Termlab's self-signed certificate. macOS keys an app's
@@ -139,6 +141,8 @@ jobs:
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ github.ref_name }}
           releaseDraft: true
+          # The signatures are already in latest.json, the only thing the updater reads.
+          uploadUpdaterSignatures: false
           args: ${{ env.BUILD_CONFIG }} --target ${{ matrix.target }}
 
       # Permissions only survive updates when macOS identifies the app by its certificate

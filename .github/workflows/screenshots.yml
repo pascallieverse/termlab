@@ -60,8 +60,3 @@ jobs:
           git pull --rebase
           git push
 
-      - name: Attach them to the release
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" docs/screenshots/*.png --clobber

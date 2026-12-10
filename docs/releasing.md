@@ -15,9 +15,9 @@ GitHub releases.
    - Windows, x86-64: `-setup.exe`
 4. Check the draft on GitHub, then publish it. Nothing is public before that.
 5. Publishing starts `.github/workflows/screenshots.yml`: it retakes the README screenshots
-   from the mocked UI, commits them to `docs/screenshots/` on the default branch and attaches
-   them to the release. If the default branch is protected against pushes from GitHub
-   Actions, that commit fails: allow it, or run `npm run screenshots` and commit them yourself.
+   from the mocked UI and commits them to `docs/screenshots/` on the default branch. If the
+   default branch is protected against pushes from GitHub Actions, that commit fails: allow
+   it, or run `npm run screenshots` and commit them yourself.
 
 To build the same package locally: `cd apps/desktop && npm run bundle`.
 
