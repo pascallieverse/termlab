@@ -478,6 +478,9 @@ h1, h2, h3 { margin: 0; }
 .sidebar:has(.music-card.open) .anime-card { min-height: 110px; }
 .sidebar:has(.music-card.open) .sidebar-list { min-height: 132px; }
 @media (max-height: 780px) { .anime-card, .sidebar:has(.music-card.open) .anime-card { min-height: 0; } }
+/* A service's page docked in the card is tall, and it only shows while all of it fits in the
+   window: the picture gives way to it entirely when it must. */
+.sidebar:has(.music-dock) .anime-card { min-height: 0; }
 @container (max-height: 90px) {
   .anime-image, .anime-card figcaption { display: none; }
 }
@@ -504,45 +507,48 @@ h1, h2, h3 { margin: 0; }
 /* The slot the stations' player (a web view of its own) is placed over. Collapsed, it's a
    tiny live thumbnail: the player's page scales itself down there (see station.rs). */
 .music-station { flex: 1; min-width: 0; align-self: stretch; }
-/* Playing from the YouTube Music window: a square cover instead of the embedded player. */
-.music-card.ytm { grid-template-columns: 40px minmax(0, 1fr); }
-.music-card.ytm .music-player, .music-card.open.ytm .music-player { display: flex; width: 40px; height: 40px; }
-.music-card.ytm .music-body { grid-column: 1 / -1; }
+/* Playing from the docked service (YouTube Music or Spotify): a square cover instead of the
+   embedded player. */
+.music-card.docked { grid-template-columns: 40px minmax(0, 1fr); }
+.music-card.docked .music-player, .music-card.open.docked .music-player { display: flex; width: 40px; height: 40px; }
+.music-card.docked .music-body { grid-column: 1 / -1; }
 .music-cover { flex: 1; padding: 0; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .music-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-/* "Large cover art": YouTube Music's cover, or a station's video, full width above the song
+/* "Large cover art": the service's cover, or a station's video, full width above the song
    and controls. The cover is capped in height so a short window keeps room for the session
    list (the square is cropped to fit then). */
-.music-card.wide-cover, .music-card.ytm.wide-cover { grid-template-columns: minmax(0, 1fr); }
-.music-card.ytm.wide-cover .music-player { width: 100%; height: auto; aspect-ratio: 1; max-height: 34vh; }
+.music-card.wide-cover, .music-card.docked.wide-cover { grid-template-columns: minmax(0, 1fr); }
+.music-card.docked.wide-cover .music-player { width: 100%; height: auto; aspect-ratio: 1; max-height: 34vh; }
 .music-card.active.wide-cover .music-player { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 .music-tabs { display: flex; align-items: center; gap: 6px; }
-.ytm-nav { display: flex; align-items: center; gap: 1px; flex: none; }
-.ytm-nav .icon-btn.small { width: 26px; height: 26px; }
-.ytm-nav-back svg { transform: scaleX(-1); }
+.music-nav { display: flex; align-items: center; gap: 1px; flex: none; }
+.music-nav .icon-btn.small { width: 26px; height: 26px; }
+.music-nav-back svg { transform: scaleX(-1); }
 .music-tabs .segmented { flex: 1; min-width: 0; width: 100%; }
 .music-tabs .segmented button { flex: 1; min-width: 0; min-height: 28px; padding: 0 8px; font-size: 11px; }
-/* The slot the YouTube Music web view is placed over. */
-.ytm-dock {
+/* The slot the service's web view is placed over. */
+.music-dock {
   height: clamp(180px, 30vh, 300px); border-radius: 8px; background: var(--terminal);
   border: 1px solid var(--border); padding: 3px; min-width: 0;
 }
-.ytm-dock-slot { width: 100%; height: 100%; display: grid; place-items: center; text-align: center; }
+.music-dock-slot { width: 100%; height: 100%; display: grid; place-items: center; text-align: center; }
 .music-browse { width: 100%; color: var(--muted); }
 .music-placeholder { width: 100%; border: 0; background: transparent; color: var(--muted); }
 
-.ytm-overlay {
+.music-overlay {
   position: fixed; inset: 0; z-index: 60; background: rgba(4, 5, 6, 0.66); display: grid; place-items: center;
   padding: 24px;
 }
 /* Phone-shaped: the page is YouTube Music's mobile layout. */
-.ytm-big {
+.music-big {
   width: min(460px, 100%); height: min(860px, 100%); display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
 }
-.ytm-big-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
-.ytm-big-slot { flex: 1; min-height: 0; background: var(--terminal); }
+/* A service shown as its desktop site (Spotify). */
+.music-big.wide { width: min(1180px, 100%); height: min(820px, 100%); }
+.music-big-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--border); }
+.music-big-slot { flex: 1; min-height: 0; background: var(--terminal); }
 .music-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .music-now { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .music-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

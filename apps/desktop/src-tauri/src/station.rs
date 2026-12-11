@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, WebviewUrl};
 
-use crate::ytmusic::{DockRect, eval_json, open_in_browser, page_origin};
+use crate::music::{DockRect, eval_json, open_in_browser, page_origin};
 
 const LABEL: &str = "station";
 const MAIN_WINDOW: &str = "main";

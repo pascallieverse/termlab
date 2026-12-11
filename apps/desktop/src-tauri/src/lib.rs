@@ -4,10 +4,12 @@
 mod commands;
 mod daemon;
 mod labels;
+mod music;
 mod project_env;
 mod project_notes;
 mod remote_settings;
 mod screen;
+mod spotify;
 mod station;
 mod updates;
 mod ytmusic;
@@ -80,12 +82,14 @@ pub fn run() {
             commands::set_system_volume,
             updates::update_check,
             updates::update_install,
-            ytmusic::youtube_music_dock,
-            ytmusic::youtube_music_hide,
-            ytmusic::youtube_music_navigate,
-            ytmusic::youtube_music_volume,
-            ytmusic::youtube_music_state,
-            ytmusic::youtube_music_control,
+            music::music_dock,
+            music::music_hide,
+            music::music_close,
+            music::music_navigate,
+            music::music_volume,
+            music::music_state,
+            music::music_signing_in,
+            music::music_control,
             station::station_open,
             station::station_place,
             station::station_post,

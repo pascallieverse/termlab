@@ -260,8 +260,8 @@ show up so you can attach to them.
 **Does Termlab send my code or prompts anywhere?**
 No. Your code and prompts go only to the agent CLIs on your machine (which talk to their own
 providers as usual). Termlab itself connects to GitHub to check for updates; it reaches
-YouTube Music only if you open its built-in music player, and nekos.best or Danbooru only if
-you turn on the optional anime art in Settings.
+YouTube Music or Spotify only if you open its built-in music player, and nekos.best or
+Danbooru only if you turn on the optional anime art in Settings.
 
 ## Development
 

@@ -453,22 +453,26 @@ export const api = {
   /** Restarts an outdated background service; the new one resumes its sessions. */
   restartDaemon: () => invoke<null>("restart_daemon"),
   /**
-   * Shows YouTube Music (music.youtube.com, in its own web view) over `rect` of the window,
-   * in CSS pixels. `zoom` below 1 shrinks the page to fit the sidebar.
+   * Shows a music service (YouTube Music or Spotify: its own site, in its own web view) over
+   * `rect` of the window, in CSS pixels. `zoom` below 1 shrinks the page to fit the sidebar.
    */
-  youtubeMusicDock: (rect: { x: number; y: number; width: number; height: number }, zoom: number) =>
-    invoke<null>("youtube_music_dock", { rect, zoom }),
+  musicDock: (service: MusicService, rect: { x: number; y: number; width: number; height: number }, zoom: number) =>
+    invoke<null>("music_dock", { service, rect, zoom }),
   /** Sets the docked page's volume, 0 to 100. */
-  youtubeMusicVolume: (volume: number) => invoke<null>("youtube_music_volume", { volume }),
-  /** Moves the docked page: back one page, to YouTube Music's home, or reloads it. */
-  youtubeMusicNavigate: (action: "back" | "home" | "reload") =>
-    invoke<null>("youtube_music_navigate", { action }),
+  musicVolume: (service: MusicService, volume: number) => invoke<null>("music_volume", { service, volume }),
+  /** Moves the docked page: back one page, to the service's home, or reloads it. */
+  musicNavigate: (service: MusicService, action: "back" | "home" | "reload") =>
+    invoke<null>("music_navigate", { service, action }),
   /** Hides it; the music keeps playing. */
-  youtubeMusicHide: () => invoke<null>("youtube_music_hide"),
+  musicHide: (service: MusicService) => invoke<null>("music_hide", { service }),
+  /** Closes the service's page, which stops its music (for the service that isn't chosen). */
+  musicClose: (service: MusicService) => invoke<null>("music_close", { service }),
   /** What's playing there; null when it hasn't been opened or nothing has played. */
-  youtubeMusicState: () => invoke<YouTubeMusicState | null>("youtube_music_state"),
-  youtubeMusicControl: (action: "playPause" | "pause" | "next" | "previous") =>
-    invoke<null>("youtube_music_control", { action }),
+  musicState: (service: MusicService) => invoke<DockedMusicState | null>("music_state", { service }),
+  /** Whether the docked page is one for signing in to the service (it needs the enlarged view). */
+  musicSigningIn: (service: MusicService) => invoke<boolean | null>("music_signing_in", { service }),
+  musicControl: (service: MusicService, action: "playPause" | "pause" | "next" | "previous") =>
+    invoke<null>("music_control", { service, action }),
   /**
    * Plays a YouTube player address (www.youtube-nocookie.com/embed/…) in the stations' own
    * web view. It's out of view until placed.
@@ -537,7 +541,10 @@ export function errorText(e: unknown): string {
   return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
 }
 
-export interface YouTubeMusicState {
+/** A music service Termlab can dock in the sidebar. */
+export type MusicService = "ytm" | "spotify";
+
+export interface DockedMusicState {
   title: string;
   artist: string;
   artwork: string | null;

@@ -197,7 +197,7 @@ export function install() {
       }
       if (cmd === "station_events") return [];
       if (cmd.startsWith("station_")) return null;
-      if (cmd.startsWith("youtube_music_") || cmd === "open_external" || cmd === "open_transcript_link" || cmd === "set_system_volume") return null;
+      if (cmd.startsWith("music_") || cmd === "open_external" || cmd === "open_transcript_link" || cmd === "set_system_volume") return null;
       if (cmd.startsWith("plugin:notification")) return true;
       if (cmd === "read_project_notes") return notes.get(a.project as string) ?? { text: "", updatedAt: null };
       if (cmd === "save_project_notes") {

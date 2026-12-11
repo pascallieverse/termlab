@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { api, type YouTubeMusicState } from "./api";
+import { api, type DockedMusicState, type MusicService } from "./api";
 import { TruncatedText } from "./TruncatedText";
 import { Icon } from "./ui";
 
 // Music for the sidebar, two ways:
-//  - YouTube Music itself, docked: the app places a separate web view (music.youtube.com,
-//    where you sign in) over a slot in this card. It can't be an iframe: YouTube Music
-//    refuses to be framed. The page has no access to Termlab.
+//  - A music service itself, docked: YouTube Music or Spotify, whichever is chosen in
+//    Settings. The app places a separate web view (the service's own site, where you sign
+//    in) over a slot of Termlab's. It can't be an iframe: YouTube Music refuses to be
+//    framed. The page has no access to Termlab. It shows in a slot in this card, or
+//    enlarged over the app. YouTube Music is its phone site in both; Spotify is its desktop
+//    site, which Termlab lays out as one narrow column when it's in the card (spotify.rs).
 //  - Stations, through YouTube's embeddable player (privacy-enhanced domain), driven with
 //    the player's postMessage protocol. It's in a web view of its own too, placed over the
 //    card's player slot: YouTube refuses embeds from Termlab's page (error 153; see
@@ -20,13 +23,27 @@ const OPEN_KEY = "termlab.music.open";
 const VOLUME_KEY = "termlab.music.volume";
 const STATION_KEY = "termlab.music.station";
 const BIG_ART_KEY = "termlab.music.bigArt";
-/** The docked page is drawn at this scale: YouTube Music's mobile layout, laid out about
- *  1.6x wider than the slot (roughly a phone's width) and shrunk to fit. */
+const SERVICE_KEY = "termlab.music.service";
+/** The docked page is drawn at this scale in the card: laid out about 1.6x wider than the
+ *  slot (roughly a phone's width) and shrunk to fit. */
 const DOCK_ZOOM = 0.62;
-/** After a station starts, YouTube Music still playing means "not paused yet", not "you pressed play there". */
+/** After a station starts, the service still playing means "not paused yet", not "you pressed play there". */
 const STATION_SETTLE_MS = 4000;
 
-type MusicTab = "ytm" | "stations";
+export type { MusicService };
+
+/**
+ * Each service's name, in full and as short as its tab needs. `minWidth`: the service is a
+ * desktop site, and this is the width its full layout needs. Its enlarged view is wide
+ * instead of phone-shaped, and shrinks the page when it has less room than that.
+ */
+export const MUSIC_SERVICES: Record<MusicService, { name: string; tab: string; minWidth?: number }> = {
+  ytm: { name: "YouTube Music", tab: "YT Music" },
+  spotify: { name: "Spotify", tab: "Spotify", minWidth: 800 },
+};
+
+/** The card's two players: the docked service, or the stations. */
+type MusicTab = "service" | "stations";
 
 /**
  * The docked page is a native view drawn above Termlab's own interface, so it must step aside
@@ -34,7 +51,7 @@ type MusicTab = "ytm" | "stations";
  * and menus or tooltips that overlap it.
  */
 function isCovered(slot: DOMRect): boolean {
-  if (document.querySelector('[role="dialog"]:not([data-ytm-host]), #pal-list')) return true;
+  if (document.querySelector('[role="dialog"]:not([data-music-host]), #pal-list')) return true;
   for (const el of document.querySelectorAll('[role="menu"], [role="tooltip"]')) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.left < slot.right && r.right > slot.left && r.top < slot.bottom && r.bottom > slot.top) {
@@ -155,13 +172,23 @@ export function setMusicEnabled(on: boolean) {
   window.dispatchEvent(new Event(MUSIC_EVENT));
 }
 
-/** YouTube Music's cover (or a station's video) full width above the controls, instead of small beside them. Off unless turned on. */
+/** The service's cover (or a station's video) full width above the controls, instead of small beside them. Off unless turned on. */
 export function musicBigArt(): boolean {
   return read(BIG_ART_KEY) === "on";
 }
 
 export function setMusicBigArt(on: boolean) {
   write(BIG_ART_KEY, on ? "on" : "off");
+  window.dispatchEvent(new Event(MUSIC_EVENT));
+}
+
+/** YouTube Music unless Spotify was chosen in Settings. */
+export function musicService(): MusicService {
+  return read(SERVICE_KEY) === "spotify" ? "spotify" : "ytm";
+}
+
+export function setMusicService(service: MusicService) {
+  write(SERVICE_KEY, service);
   window.dispatchEvent(new Event(MUSIC_EVENT));
 }
 
@@ -213,6 +240,10 @@ const BUFFERING = 3;
 export function MusicCard() {
   const [enabled, setEnabled] = useState(musicEnabled);
   const [bigArt, setBigArt] = useState(musicBigArt);
+  const [service, setService] = useState(musicService);
+  const serviceRef = useRef(service);
+  serviceRef.current = service;
+  const serviceName = MUSIC_SERVICES[service].name;
   const [source, setSource] = useState<MusicSource | null>(savedSource);
   const [active, setActive] = useState(false); // the player is loaded (and audible)
   const [open, setOpen] = useState(() => read(OPEN_KEY) === "1");
@@ -220,8 +251,8 @@ export function MusicCard() {
   const [now, setNow] = useState<{ title: string; author: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [volume, setVolume] = useState(() => Number(read(VOLUME_KEY) ?? 70));
-  /** The volume last set here for YouTube Music (its own report lags a moment behind). */
-  const [ytmVolume, setYtmVolume] = useState<number | null>(null);
+  /** The volume last set here for the docked service (its own report lags a moment behind). */
+  const [dockedVolume, setDockedVolume] = useState<number | null>(null);
   const [volumeOpen, setVolumeOpen] = useState(false);
   /** The computer's output volume; null where it can't be read (then the player's is used). */
   const [macVolume, setMacVolume] = useState<number | null>(null);
@@ -274,88 +305,134 @@ export function MusicCard() {
   const retried = useRef(false);
   const sourceRef = useRef(source);
   sourceRef.current = source;
-  /** What Termlab's YouTube Music window is playing (null: not open, or nothing played yet). */
-  const [ytm, setYtm] = useState<YouTubeMusicState | null>(null);
+  /** What the docked service is playing (null: not open, or nothing played yet). */
+  const [docked, setDocked] = useState<DockedMusicState | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
-  /** When a station last started or resumed: YouTube Music is being paused for it. */
+  /** When a station last started or resumed: the docked service is being paused for it. */
   const embedStartedAt = useRef(0);
-  /** Whether YouTube Music was playing at the previous check. */
-  const ytmWasPlaying = useRef(false);
+  /** Whether the docked service was playing at the previous check. */
+  const dockedWasPlaying = useRef(false);
 
-  // Follow the YouTube Music view. Only one thing plays at a time, and the newest wins:
-  //  - a station was just started: YouTube Music is told to pause until it has;
-  //  - YouTube Music starts while a station plays (you pressed play there): the station stops.
+  // Follow the docked service's view. Only one thing plays at a time, and the newest wins:
+  //  - a station was just started: the service is told to pause until it has;
+  //  - the service starts while a station plays (you pressed play there): the station stops.
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    // Another service was chosen: what the previous one was playing no longer counts.
+    setDocked(null);
+    setDockedVolume(null);
+    dockedWasPlaying.current = false;
+    wasSigningIn.current = false;
+    // A sign-in page doesn't fit the sidebar's slot (its form starts above what's visible):
+    // it's shown enlarged, and the card comes back once signed in.
+    const followSignIn = () =>
+      api.musicSigningIn(service).then(
+        (signingIn) => {
+          if (cancelled) return;
+          if (signingIn && !wasSigningIn.current) {
+            enlargedForSignIn.current = true;
+            setBig(true);
+          } else if (!signingIn && wasSigningIn.current && enlargedForSignIn.current) {
+            enlargedForSignIn.current = false;
+            setBig(false);
+          }
+          wasSigningIn.current = !!signingIn;
+        },
+        () => {},
+      );
     const poll = () =>
-      api.youtubeMusicState().then(
+      api.musicState(service).then(
         (s) => {
           if (cancelled) return;
-          setYtm(s);
+          setDocked(s);
           const playing = !!s?.playing;
           if (playing && activeRef.current) {
             const stationIsNewer =
-              Date.now() - embedStartedAt.current < STATION_SETTLE_MS || ytmWasPlaying.current;
+              Date.now() - embedStartedAt.current < STATION_SETTLE_MS || dockedWasPlaying.current;
             if (stationIsNewer) {
               // It hasn't paused yet (the page was busy, or moved on to its next song).
-              void api.youtubeMusicControl("pause").catch(() => {});
+              void api.musicControl(service, "pause").catch(() => {});
             } else {
               setActive(false);
               setState(-1);
               setNow(null);
             }
           }
-          // You pressed play in YouTube Music: that's the player in use now.
-          if (playing && !ytmWasPlaying.current && !activeRef.current) {
-            setTabState("ytm");
+          // You pressed play in the docked service: that's the player in use now.
+          if (playing && !dockedWasPlaying.current && !activeRef.current) {
+            setTabState("service");
           }
-          ytmWasPlaying.current = playing;
+          dockedWasPlaying.current = playing;
         },
         () => {},
       );
-    void poll();
-    const timer = setInterval(poll, 1000);
+    const check = () => {
+      void followSignIn();
+      return poll();
+    };
+    void check();
+    const timer = setInterval(check, 1000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [enabled]);
+  }, [enabled, service]);
 
-  const ytmControl = (action: "playPause" | "next" | "previous") => {
-    if (action === "playPause") setYtm((s) => s && { ...s, playing: !s.playing });
-    void api.youtubeMusicControl(action).catch(() => {});
+  const dockedControl = (action: "playPause" | "next" | "previous") => {
+    if (action === "playPause") setDocked((s) => s && { ...s, playing: !s.playing });
+    void api.musicControl(service, action).catch(() => {});
+  };
+  /** Pauses the docked service: a station is taking over. */
+  const pauseDocked = () => {
+    embedStartedAt.current = Date.now();
+    void api.musicControl(serviceRef.current, "pause").catch(() => {});
   };
 
-  // Which player the card is on: YouTube Music or the stations. It is the tab that's open,
+  // Which player the card is on: the docked service or the stations. It is the tab that's open,
   // and it follows what was last played, so the collapsed bar and the expanded card agree.
   // Stations is where the card starts every time the app opens.
   const [tab, setTabState] = useState<MusicTab>("stations");
   const setTab = (t: MusicTab) => {
     setTabState(t);
   };
-  /** YouTube Music enlarged over the app (for signing in or browsing). */
+  /** The docked service enlarged over the app (for signing in or browsing). */
   const [big, setBig] = useState(false);
+  /** Whether the docked page was a sign-in page at the previous check. */
+  const wasSigningIn = useRef(false);
+  /** The enlarged view was opened for a sign-in page (not by you), so it closes after it. */
+  const enlargedForSignIn = useRef(false);
   const [covered, setCovered] = useState(false);
   const dock = useRef<HTMLDivElement>(null);
   const bigDock = useRef<HTMLDivElement>(null);
-  const showYtm = enabled && (big || (open && tab === "ytm"));
+  const showDocked = enabled && (big || (open && tab === "service"));
   const placement = useNativePlacement(
-    showYtm,
+    showDocked,
     big ? bigDock : dock,
     40,
     (r) =>
       r
-        ? api.youtubeMusicDock({ x: r.left, y: r.top, width: r.width, height: r.height }, big ? 1 : DOCK_ZOOM)
-        : api.youtubeMusicHide(),
+        ? api.musicDock(
+            service,
+            { x: r.left, y: r.top, width: r.width, height: r.height },
+            big ? Math.min(1, r.width / (MUSIC_SERVICES[service].minWidth ?? r.width)) : DOCK_ZOOM,
+          )
+        : api.musicHide(service),
     setCovered,
-    (e) => setError(typeof e === "string" ? e : "Couldn't open YouTube Music."),
-    [big],
+    (e) => setError(typeof e === "string" ? e : `Couldn't open ${serviceName}.`),
+    [big, service],
   );
   useEffect(() => () => {
-    placement.current = placement.current.catch(() => {}).then(() => api.youtubeMusicHide()).catch(() => {});
+    placement.current = placement.current.catch(() => {}).then(() => api.musicHide(serviceRef.current)).catch(() => {});
   }, []);
+  // Only the chosen service stays loaded: the other one's page is closed, which stops its
+  // music. In line behind the placements, so a view isn't closed while it's being placed.
+  useEffect(() => {
+    const other: MusicService = service === "ytm" ? "spotify" : "ytm";
+    placement.current = placement.current.catch(() => {}).then(() => api.musicClose(other)).catch(() => {});
+    setError(null);
+  }, [service]);
 
   useEffect(() => {
     if (!big) return;
@@ -364,8 +441,13 @@ export function MusicCard() {
     return () => window.removeEventListener("keydown", onKey);
   }, [big]);
 
-  const showYouTubeMusic = () => {
-    setTab("ytm");
+  /** Enlarges the service's page over the app, because you asked. */
+  const enlarge = () => {
+    enlargedForSignIn.current = false;
+    setBig(true);
+  };
+  const showService = () => {
+    setTab("service");
     if (!open) toggleOpen();
   };
 
@@ -373,6 +455,7 @@ export function MusicCard() {
     const on = () => {
       setEnabled(musicEnabled());
       setBigArt(musicBigArt());
+      setService(musicService());
     };
     window.addEventListener(MUSIC_EVENT, on);
     return () => window.removeEventListener(MUSIC_EVENT, on);
@@ -397,7 +480,7 @@ export function MusicCard() {
     if (!active) void api.stationStop().catch(() => {});
   }, [active]);
   useEffect(() => () => void api.stationStop().catch(() => {}), []);
-  // Over the card's player slot; out of view (still playing) while YouTube Music is enlarged
+  // Over the card's player slot; out of view (still playing) while the docked service is enlarged
   // over the app or something of Termlab's covers the slot.
   useNativePlacement(
     enabled && !!playerSrc && !big,
@@ -497,8 +580,7 @@ export function MusicCard() {
     setNow(null);
     setError(null);
     setState(-1);
-    embedStartedAt.current = Date.now();
-    void api.youtubeMusicControl("pause").catch(() => {});
+    pauseDocked();
     setActive(true);
     setTab("stations");
   }
@@ -511,22 +593,20 @@ export function MusicCard() {
   }
 
   function playPause() {
-    if (!active && ytm) return ytmControl("playPause");
-    // Nothing to resume on this player (YouTube Music not loaded yet, or no station picked):
+    if (!active && docked) return dockedControl("playPause");
+    // Nothing to resume on this player (the service not loaded yet, or no station picked):
     // open the card to choose.
-    if (!active && (tab === "ytm" || !source)) {
+    if (!active && (tab === "service" || !source)) {
       if (!open) toggleOpen();
       return;
     }
     if (!active) {
-      embedStartedAt.current = Date.now();
-      void api.youtubeMusicControl("pause").catch(() => {});
+      pauseDocked();
       return setActive(true);
     }
     if (state === PLAYING || state === BUFFERING) return command("pauseVideo");
-    // Resuming a paused station also takes over from YouTube Music.
-    embedStartedAt.current = Date.now();
-    void api.youtubeMusicControl("pause").catch(() => {});
+    // Resuming a paused station also takes over from the docked service.
+    pauseDocked();
     command("playVideo");
   }
 
@@ -538,47 +618,48 @@ export function MusicCard() {
 
   if (!enabled) return null;
 
-  // The YouTube Music window drives the card unless a station is playing here.
-  const fromYtm = !active && ytm !== null;
-  // YouTube Music's cover, or a station's video, full width above the controls. Not while
-  // YouTube Music itself is docked in the open card (it shows the cover already), and the
+  // The docked service drives the card unless a station is playing here.
+  const fromDocked = !active && docked !== null;
+  // The service's cover, or a station's video, full width above the controls. Not while
+  // the service itself is docked in the open card (it shows the cover already), and the
   // open card shows a station's video large anyway.
   const wideCover =
-    bigArt && ((fromYtm && !!ytm.artwork && !(open && tab === "ytm")) || (active && !!source && !open));
-  const playing = fromYtm ? ytm.playing : active && (state === PLAYING || state === BUFFERING);
+    bigArt &&
+    ((fromDocked && !!docked.artwork && !(open && tab === "service")) || (active && !!source && !open));
+  const playing = fromDocked ? docked.playing : active && (state === PLAYING || state === BUFFERING);
   const canSkip =
-    fromYtm || (active && (source?.kind === "playlist" || (source?.kind === "video" && !!source.list)));
+    fromDocked || (active && (source?.kind === "playlist" || (source?.kind === "video" && !!source.list)));
   // Nothing playing: the bar names the player the card will open on.
   const resumable = tab === "stations" && source !== null;
-  const title = fromYtm
-    ? ytm.title
+  const title = fromDocked
+    ? docked.title
     : active
       ? (now?.title ?? source?.label ?? "")
       : resumable
         ? source.label
-        : tab === "ytm"
-          ? "YouTube Music"
+        : tab === "service"
+          ? serviceName
           : "Stations";
-  const subtitle = fromYtm
-    ? ytm.artist || "YouTube Music"
+  const subtitle = fromDocked
+    ? docked.artist || serviceName
     : active
       ? (now?.author ?? "Loading…")
       : resumable
         ? "Press play to resume"
-        : tab === "ytm"
+        : tab === "service"
           ? "Open to play"
           : "Pick a station";
-  // One volume control for whichever is playing: YouTube Music's own player, or the station.
+  // One volume control for whichever is playing: the service's own player, or the station.
   // The slider sets the computer's volume where that can be read (macOS); otherwise the
   // player's own.
-  const shownVolume = Math.round(macVolume ?? (fromYtm ? (ytmVolume ?? ytm.volume ?? 100) : volume));
+  const shownVolume = Math.round(macVolume ?? (fromDocked ? (dockedVolume ?? docked.volume ?? 100) : volume));
   const changeVolume = (v: number) => {
     if (macVolume !== null) {
       setMacVolume(v);
       sendMacVolume(v);
-    } else if (fromYtm) {
-      setYtmVolume(v);
-      void api.youtubeMusicVolume(v).catch(() => {});
+    } else if (fromDocked) {
+      setDockedVolume(v);
+      void api.musicVolume(service, v).catch(() => {});
     } else {
       setVolume(v);
       write(VOLUME_KEY, String(v));
@@ -586,17 +667,17 @@ export function MusicCard() {
     }
   };
   const skip = (dir: "next" | "previous") =>
-    fromYtm ? ytmControl(dir) : command(dir === "next" ? "nextVideo" : "previousVideo");
+    fromDocked ? dockedControl(dir) : command(dir === "next" ? "nextVideo" : "previousVideo");
 
   return (
     <section
-      className={`music-card${open ? " open" : ""}${active ? " active" : ""}${fromYtm ? " ytm" : ""}${wideCover ? " wide-cover" : ""}`}
+      className={`music-card${open ? " open" : ""}${active ? " active" : ""}${fromDocked ? " docked" : ""}${wideCover ? " wide-cover" : ""}`}
       aria-label="Music"
     >
       <div className="music-player">
-        {fromYtm ? (
-          <button className="music-cover" onClick={showYouTubeMusic} aria-label="Show YouTube Music">
-            {ytm.artwork ? <img src={ytm.artwork} alt="" /> : <Icon name="music" size={16} />}
+        {fromDocked ? (
+          <button className="music-cover" onClick={showService} aria-label={`Show ${serviceName}`}>
+            {docked.artwork ? <img src={docked.artwork} alt="" /> : <Icon name="music" size={16} />}
           </button>
         ) : active && source ? (
           // The player itself is a web view of its own, placed over this slot.
@@ -624,7 +705,7 @@ export function MusicCard() {
             className="icon-btn small"
             aria-label={playing ? "Pause" : "Play"}
             onClick={playPause}
-            disabled={!fromYtm && !active && !resumable && open}
+            disabled={!fromDocked && !active && !resumable && open}
           >
             <Icon name={playing ? "pause" : "play"} />
           </button>
@@ -633,7 +714,7 @@ export function MusicCard() {
               <Icon name="next" />
             </button>
           )}
-          {(fromYtm || active) && (
+          {(fromDocked || active) && (
             <div className="music-vol" ref={volumeRoot}>
               <button
                 className="icon-btn small"
@@ -682,23 +763,23 @@ export function MusicCard() {
               >
                 Stations
               </button>
-              <button role="tab" aria-selected={tab === "ytm"} className={tab === "ytm" ? "on" : ""} onClick={() => setTab("ytm")}>
-                YT Music
+              <button role="tab" aria-selected={tab === "service"} className={tab === "service" ? "on" : ""} onClick={() => setTab("service")}>
+                {MUSIC_SERVICES[service].tab}
               </button>
             </div>
-            {tab === "ytm" && <YtmNav />}
+            {tab === "service" && <DockNav service={service} />}
           </div>
-          {tab === "ytm" ? (
+          {tab === "service" ? (
             <>
-              <div className="ytm-dock">
-                <div className="ytm-dock-slot" ref={dock}>
+              <div className="music-dock">
+                <div className="music-dock-slot" ref={dock}>
                   <span className="muted small">
-                    {big ? "Shown enlarged" : covered ? "Player temporarily hidden" : "Loading YouTube Music…"}
+                    {big ? "Shown enlarged" : covered ? "Player temporarily hidden" : `Loading ${serviceName}…`}
                   </span>
                 </div>
               </div>
-              <button className="btn small music-browse" onClick={() => setBig(true)}>
-                <Icon name="expand" size={12} /> Browse YouTube Music
+              <button className="btn small music-browse" onClick={enlarge}>
+                <Icon name="expand" size={12} /> Browse {serviceName}
               </button>
             </>
           ) : (
@@ -749,11 +830,11 @@ export function MusicCard() {
 
       {big &&
         createPortal(
-          <div className="ytm-overlay" onMouseDown={(e) => e.target === e.currentTarget && setBig(false)}>
-            <div className="ytm-big" role="dialog" aria-label="YouTube Music" data-ytm-host>
-              <div className="ytm-big-head">
-                <strong>YouTube Music</strong>
-                <YtmNav />
+          <div className="music-overlay" onMouseDown={(e) => e.target === e.currentTarget && setBig(false)}>
+            <div className={`music-big${MUSIC_SERVICES[service].minWidth ? " wide" : ""}`} role="dialog" aria-label={serviceName} data-music-host>
+              <div className="music-big-head">
+                <strong>{serviceName}</strong>
+                <DockNav service={service} />
                 <div className="spacer" />
                 <button
                   className="icon-btn small"
@@ -764,7 +845,7 @@ export function MusicCard() {
                   <Icon name="close" />
                 </button>
               </div>
-              <div className="ytm-big-slot" ref={bigDock} />
+              <div className="music-big-slot" ref={bigDock} />
             </div>
           </div>,
           document.body,
@@ -773,18 +854,19 @@ export function MusicCard() {
   );
 }
 
-/** Back, home and reload for the docked YouTube Music page (it has no browser bar of its own). */
-function YtmNav() {
-  const go = (action: "back" | "home" | "reload") => void api.youtubeMusicNavigate(action).catch(() => {});
+/** Back, home and reload for the docked service's page (it has no browser bar of its own). */
+function DockNav({ service }: { service: MusicService }) {
+  const { name } = MUSIC_SERVICES[service];
+  const go = (action: "back" | "home" | "reload") => void api.musicNavigate(service, action).catch(() => {});
   return (
-    <div className="ytm-nav" role="group" aria-label="YouTube Music page">
-      <button className="icon-btn small ytm-nav-back" aria-label="Back" title="Back" onClick={() => go("back")}>
+    <div className="music-nav" role="group" aria-label={`${name} page`}>
+      <button className="icon-btn small music-nav-back" aria-label="Back" title="Back" onClick={() => go("back")}>
         <Icon name="arrow" />
       </button>
       <button
         className="icon-btn small"
-        aria-label="YouTube Music home"
-        title="YouTube Music home"
+        aria-label={`${name} home`}
+        title={`${name} home`}
         onClick={() => go("home")}
       >
         <Icon name="music" />

@@ -9,7 +9,16 @@ import { AnimeArtSearch } from "./AnimeArtSearch";
 import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, setAnimeArtSource } from "./AnimeCard";
 import { Dialog } from "./Dialog";
 import { RemoteSection } from "./RemoteSection";
-import { musicBigArt, musicEnabled, setMusicBigArt, setMusicEnabled } from "./MusicCard";
+import {
+  MUSIC_SERVICES,
+  musicBigArt,
+  musicEnabled,
+  musicService,
+  setMusicBigArt,
+  setMusicEnabled,
+  setMusicService,
+  type MusicService,
+} from "./MusicCard";
 import {
   DEFAULT_PREFS,
   FONT_SIZE_RANGE,
@@ -303,9 +312,15 @@ function NotificationsSection() {
   );
 }
 
+const MUSIC_SERVICE_OPTIONS: readonly { value: MusicService; label: string }[] = [
+  { value: "ytm", label: MUSIC_SERVICES.ytm.name },
+  { value: "spotify", label: MUSIC_SERVICES.spotify.name },
+];
+
 function AppearanceSection() {
   const [music, setMusic] = useState(musicEnabled);
   const [bigArt, setBigArt] = useState(musicBigArt);
+  const [service, setService] = useState(musicService);
   const [anime, setAnime] = useState(animeArtEnabled);
   const [animeSource, setAnimeSource] = useState(animeArtSource);
   return (
@@ -320,14 +335,31 @@ function AppearanceSection() {
       </Group>
       <Group title="Music">
         <SwitchRow
-          title="YouTube Music player"
-          desc="Lofi and other radio stations at the bottom of the sidebar."
+          title="Music player"
+          desc="Lofi and other radio stations, and your own music, at the bottom of the sidebar."
           checked={music}
           onChange={(on) => {
             setMusic(on);
             setMusicEnabled(on);
           }}
         />
+        {music && (
+          <Row
+            title="Music service"
+            labelId="st-music-service"
+            desc={`${MUSIC_SERVICES[service].name} opens in the player, where you sign in to it once.`}
+          >
+            <Segmented
+              labelledBy="st-music-service"
+              value={service}
+              options={MUSIC_SERVICE_OPTIONS}
+              onChange={(v) => {
+                setService(v);
+                setMusicService(v);
+              }}
+            />
+          </Row>
+        )}
         {music && (
           <SwitchRow
             title="Large cover art"
