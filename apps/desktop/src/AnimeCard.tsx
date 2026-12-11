@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./ui";
 
@@ -122,16 +122,23 @@ async function danbooru(filters: string[]): Promise<Art> {
   const all = filters.includes("-comic") ? filters : [...filters, "-comic"];
   const asked = [...all.filter((f) => !f.startsWith("-")), ...all.filter((f) => f.startsWith("-"))].slice(0, 2);
   const checked = all.filter((f) => !asked.includes(f));
+  // A request that fails uses up one attempt, and then "nothing found" can't be claimed.
+  let error: unknown = null;
   for (const minScore of [GOOD_SCORE, 0]) {
     const key = JSON.stringify([asked, checked, minScore]);
     for (let attempt = 0; attempt < 3; attempt++) {
       let pool = pools.get(key);
       if (!pool?.length) {
-        const range = await idRange(asked, minScore);
-        if (!range) break;
-        const [oldest, newest] = range;
-        const below = oldest + 1 + Math.floor(Math.random() * (newest - oldest + 1));
-        pool = shuffle((await postsAt(asked, minScore, `b${below}`, 100)).filter((p) => fits(p, checked)));
+        try {
+          const range = await idRange(asked, minScore);
+          if (!range) break;
+          const [oldest, newest] = range;
+          const below = oldest + 1 + Math.floor(Math.random() * (newest - oldest + 1));
+          pool = shuffle((await postsAt(asked, minScore, `b${below}`, 100)).filter((p) => fits(p, checked)));
+        } catch (e) {
+          error = e;
+          continue;
+        }
         pools.set(key, pool);
       }
       const post = pool.pop();
@@ -141,7 +148,7 @@ async function danbooru(filters: string[]): Promise<Art> {
       }
     }
   }
-  throw new NoMatch();
+  throw error ?? new NoMatch();
 }
 
 /** Sources; only Danbooru can be searched. */
@@ -228,7 +235,19 @@ function setProblem(next: string | null) {
   window.dispatchEvent(new Event(PROBLEM_EVENT));
 }
 
-/** A random anime picture for the sidebar's empty space. Hides itself when offline. */
+/** Wait before trying again after `failures` failures in a row: 30 s, doubling up to 10 minutes. */
+function retryDelay(failures: number): number {
+  return Math.min(10 * 60_000, 30_000 * 2 ** Math.max(0, failures - 1));
+}
+
+/** After this many pictures in a row that wouldn't load, wait before trying another. */
+const IMAGE_ERRORS_BEFORE_WAITING = 3;
+
+/**
+ * A random anime picture for the sidebar's empty space. While nothing can be shown (offline,
+ * Danbooru not answering, pictures that won't load) the card is hidden and tries again later;
+ * a failed "Show another" keeps the picture that's there.
+ */
 export function AnimeCard() {
   const [enabled, setEnabled] = useState(animeArtEnabled);
   const [source, setSource] = useState(animeArtSource);
@@ -236,21 +255,36 @@ export function AnimeCard() {
   const [search, setSearch] = useState(() => JSON.stringify(animeArtFilters()));
   const [art, setArt] = useState<Art | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** Why the last try showed nothing new: "no-match" isn't tried again until the filters change. */
+  const [failure, setFailure] = useState<null | "error" | "no-match">(null);
+  const failures = useRef(0);
+  const busy = useRef(false);
+  const shownUrl = useRef<string | null>(null);
+  shownUrl.current = art?.url ?? null;
 
   const next = useCallback(async () => {
-    setLoaded(false);
+    if (busy.current) return;
+    busy.current = true;
     try {
       const filters = source === "danbooru" ? (JSON.parse(search) as string[]) : [];
       const pick = await ANIME_SOURCES.find((s) => s.value === source)!.fetch(filters);
       // A slower answer for a source or search that was since changed is dropped.
       if (animeArtSource() !== source || JSON.stringify(animeArtFilters()) !== search) return;
-      setArt(pick);
-      setFailed(false);
+      // The same picture again would never "load" again: only a new one fades in.
+      if (pick.url !== shownUrl.current) {
+        setLoaded(false);
+        setArt(pick);
+      }
+      setFailure(null);
       setProblem(null);
     } catch (e) {
-      setFailed(true);
-      setProblem(e instanceof NoMatch && search !== "[]" ? "No pictures have all of these tags." : null);
+      if (animeArtSource() !== source || JSON.stringify(animeArtFilters()) !== search) return;
+      const noMatch = e instanceof NoMatch && search !== "[]";
+      failures.current++;
+      setFailure(noMatch ? "no-match" : "error");
+      setProblem(noMatch ? "No pictures have all of these tags." : null);
+    } finally {
+      busy.current = false;
     }
   }, [source, search]);
 
@@ -267,24 +301,48 @@ export function AnimeCard() {
   // A new source or search shows its own picture straight away; turning the art back on tries again.
   useEffect(() => {
     setArt(null);
-    setFailed(false);
+    setFailure(null);
     setProblem(null);
+    failures.current = 0;
   }, [source, search, enabled]);
 
   useEffect(() => {
-    if (enabled && !art && !failed) void next();
-  }, [enabled, art, failed, next]);
+    if (enabled && !art && !failure) void next();
+  }, [enabled, art, failure, next]);
 
-  if (!enabled || failed || !art) return null;
+  // Nothing to show after an error: try again later, or as soon as the network is back.
+  useEffect(() => {
+    if (!enabled || art || failure !== "error") return;
+    const retry = () => setFailure(null);
+    const timer = window.setTimeout(retry, retryDelay(failures.current));
+    window.addEventListener("online", retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [enabled, art, failure]);
+
+  // A picture that won't load is swapped for another; a few in a row count as an error.
+  const onImageError = () => {
+    failures.current++;
+    setArt(null);
+    setFailure(failures.current >= IMAGE_ERRORS_BEFORE_WAITING ? "error" : null);
+  };
+
+  if (!enabled || !art) return null;
 
   return (
     <figure className="anime-card">
       <button className="anime-image" onClick={() => void next()} title="Show another" aria-label="Show another picture">
         <img
+          key={art.url}
           src={art.url}
           alt={art.artist ? `Anime art by ${art.artist}` : "Anime art"}
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => {
+            failures.current = 0;
+            setLoaded(true);
+          }}
+          onError={onImageError}
           style={{ opacity: loaded ? 1 : 0 }}
         />
       </button>
