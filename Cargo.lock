@@ -1659,7 +1659,7 @@ dependencies = [
 
 [[package]]
 name = "filetime"
-version = "0.2.28"
+version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759"
 dependencies = [
@@ -5948,7 +5948,7 @@ dependencies = [
 
 [[package]]
 name = "termlab-core"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "bytes",
  "directories",
@@ -5968,7 +5968,7 @@ dependencies = [
 
 [[package]]
 name = "termlab-desktop"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "objc2-foundation",
@@ -5992,11 +5992,11 @@ dependencies = [
 
 [[package]]
 name = "termlab-hook"
-version = "0.2.28"
+version = "0.2.29"
 
 [[package]]
 name = "termlab-screen"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6029,7 +6029,7 @@ dependencies = [
 
 [[package]]
 name = "termlab-server"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6063,7 +6063,7 @@ dependencies = [
 
 [[package]]
 name = "termlabd"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
