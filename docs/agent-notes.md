@@ -405,6 +405,9 @@ What differs outside macOS, all unverified on a real machine:
 - **Stopping the daemon.** Windows has no SIGTERM: the daemon stops on the app's request or
   when idle, and the installer ends it with `taskkill` because Windows can't replace a
   running program (its sessions stop; resumable ones come back).
+- **GPU use in the system monitor.** macOS reads the graphics driver's counter with `ioreg`.
+  Linux reads `gpu_busy_percent` (AMD) or asks `nvidia-smi`; Intel graphics have neither, so
+  no GPU figure is shown. Windows reads the "GPU Engine" performance counters.
 - **Linux packages.** `.deb` and `.rpm` only. An AppImage is unmounted when the app exits,
   which would take the daemon's own program away while sessions still run.
 

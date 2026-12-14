@@ -50,7 +50,7 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
   { id: "general", label: "General", icon: "sliders", desc: "How new sessions start, and the background service." },
   { id: "notifications", label: "Notifications", icon: "bell", desc: "When Termlab gets your attention." },
   { id: "remote", label: "Remote access", icon: "globe", desc: "Watch and answer these sessions from a browser or your phone." },
-  { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the sidebar extras." },
+  { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the header and sidebar extras." },
   { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
   { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
   { id: "shortcuts", label: "Shortcuts", icon: "keyboard", desc: "Keyboard shortcuts, and the keys that trigger them." },
@@ -318,6 +318,7 @@ const MUSIC_SERVICE_OPTIONS: readonly { value: MusicService; label: string }[] =
 ];
 
 function AppearanceSection() {
+  const prefs = usePrefs();
   const [music, setMusic] = useState(musicEnabled);
   const [bigArt, setBigArt] = useState(musicBigArt);
   const [service, setService] = useState(musicService);
@@ -332,6 +333,14 @@ function AppearanceSection() {
         <div className="settings-block">
           <ThemePicker />
         </div>
+      </Group>
+      <Group title="Header">
+        <SwitchRow
+          title="System monitor"
+          desc="CPU, memory and GPU use. Click it for charts and what each session accounts for."
+          checked={prefs.systemMonitor}
+          onChange={(on) => setPrefs({ systemMonitor: on })}
+        />
       </Group>
       <Group title="Music">
         <SwitchRow

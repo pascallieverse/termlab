@@ -96,6 +96,24 @@ export interface PlanUsage {
   note?: string | null;
 }
 
+/** How busy the computer is at one moment. Percentages are of the whole computer. */
+export interface SystemSample {
+  at: number;
+  cpuPercent: number;
+  memoryUsed: number;
+  /** Null where the GPU doesn't report it. */
+  gpuPercent: number | null;
+}
+
+/** What the computer uses, read and remembered by the app (see monitor.rs). */
+export interface SystemStats {
+  memoryTotal: number;
+  /** The last two minutes, oldest first; the last one is now. */
+  history: SystemSample[];
+  /** What each session's processes use; null unless asked for. */
+  sessions: { id: string; cpuPercent: number; memory: number; processes: number }[] | null;
+}
+
 /** A sub-agent the agent started inside a session (Claude's Agent tool, Codex's spawned agents). */
 export interface SubAgent {
   id: string;
@@ -495,6 +513,10 @@ export const api = {
     invoke<string>("danbooru_posts", { tags, minScore, page, limit }),
   /** Danbooru's tag suggestions for a partly typed search, as Danbooru's JSON. */
   danbooruAutocomplete: (query: string) => invoke<string>("danbooru_autocomplete", { query }),
+  /** Turns measuring on or off. While on, it goes on when the window can't be seen. */
+  systemMonitor: (on: boolean) => invoke<null>("system_monitor", { on }),
+  /** What the computer is using now, and was just before; with `sessions`, also what each session accounts for. */
+  systemStats: (sessions: boolean) => invoke<SystemStats>("system_stats", { sessions }),
   /** The computer's output volume, 0 to 100; null where it can't be read. */
   systemVolume: () => invoke<number | null>("system_volume"),
   setSystemVolume: (volume: number) => invoke<null>("set_system_volume", { volume }),

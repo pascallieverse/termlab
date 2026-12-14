@@ -84,6 +84,9 @@ Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
   [Termlab Server](#termlab-server-remote-access-from-your-phone).
 - **Plan usage.** Your Claude and Codex plan limits in the header, so you know how much of the
   week is left.
+- **System monitor.** CPU, memory and GPU use in the header. Click it for charts of the last
+  two minutes and how much each session accounts for, including the dev servers and tests
+  its agent started. Turn it off in **Settings › Appearance**.
 - **Resume, fork and hand off.** Pick up an earlier session, branch it, or hand the task to a
   different agent with a summary of what was done so far.
 - **Import existing sessions.** Load sessions you started outside Termlab, from one project or

@@ -105,9 +105,11 @@ type IconName =
   | "globe"
   | "tag"
   | "pencil"
-  | "check";
+  | "check"
+  | "activity";
 
 const ICONS: Record<IconName, ReactNode> = {
+  activity: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
   folder: <path d="M3 6h6l2 2h10v11H3z" />,
   tag: <path d="M3.5 3.5h8l9 9-8 8-9-9zM8 8h.01" />,
   pencil: <path d="m4 20 1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5 17.5 10" />,

@@ -1,4 +1,4 @@
-// Per-viewer preferences chosen in Settings (notifications, terminal), kept in localStorage.
+// Per-viewer preferences chosen in Settings (notifications, header, terminal), kept in localStorage.
 // Changes apply at once: components read them through `usePrefs()` or listen for PREFS_EVENT.
 
 import { useSyncExternalStore } from "react";
@@ -14,6 +14,8 @@ export interface Prefs {
   openNotifiedSession: boolean;
   /** The dock / taskbar badge counting sessions that need you. */
   dockBadge: boolean;
+  /** CPU, memory and GPU use in the header; off, nothing is measured either. */
+  systemMonitor: boolean;
   terminalFontSize: number;
   terminalLineHeight: number;
   cursorStyle: CursorStyle;
@@ -27,6 +29,7 @@ export const DEFAULT_PREFS: Prefs = {
   notifyFinished: true,
   openNotifiedSession: true,
   dockBadge: true,
+  systemMonitor: true,
   terminalFontSize: 13,
   terminalLineHeight: 1.15,
   cursorStyle: "block",
@@ -69,6 +72,7 @@ function sanitize(p: Prefs): Prefs {
     notifyFinished: bool(p.notifyFinished, DEFAULT_PREFS.notifyFinished),
     openNotifiedSession: bool(p.openNotifiedSession, DEFAULT_PREFS.openNotifiedSession),
     dockBadge: bool(p.dockBadge, DEFAULT_PREFS.dockBadge),
+    systemMonitor: bool(p.systemMonitor, DEFAULT_PREFS.systemMonitor),
     terminalFontSize: Number.isFinite(size)
       ? Math.min(FONT_SIZE_RANGE.max, Math.max(FONT_SIZE_RANGE.min, Math.round(size)))
       : DEFAULT_PREFS.terminalFontSize,

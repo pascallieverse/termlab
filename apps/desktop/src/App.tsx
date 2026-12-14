@@ -1,4 +1,5 @@
 import { EnvDialog } from "./EnvDialog";
+import { SystemChip } from "./SystemChip";
 import { UsageChip } from "./UsageChip";
 import { useEffect } from "react";
 import { formatCost } from "./agents";
@@ -15,6 +16,7 @@ import { ConfirmDialog, RenameDialog, SubagentDialog } from "./SmallDialogs";
 import { LabelsDialog } from "./Labels";
 import { SettingsDialog } from "./SettingsDialog";
 import { UpdateBanner, startUpdateChecks } from "./updates";
+import { usePrefs } from "./prefs";
 import { StoreProvider, useStore } from "./store";
 import { Icon, Kbd, Logo } from "./ui";
 import { shortcutForEvent, type ShortcutId } from "./keybindings";
@@ -106,6 +108,7 @@ function Shell() {
 function Header() {
   const store = useStore();
   const bindings = useBindings();
+  const { systemMonitor } = usePrefs();
   const running = store.sessions.filter((s) => !s.onHold && s.status === "running").length;
   const needs = store.sessions.filter((s) => !s.onHold && s.status === "needs_you").length;
   const installed = (store.agents ?? []).filter((a) => a.installed && a.agent !== "shell").length;
@@ -140,6 +143,7 @@ function Header() {
           {installed} agent{installed === 1 ? "" : "s"}
         </span>
         <UsageChip />
+        {systemMonitor && <SystemChip />}
       </div>
       <div className="spacer" />
       <button className="btn search-btn" onClick={() => store.setPaletteOpen(true)}>

@@ -4,6 +4,7 @@
 mod commands;
 mod daemon;
 mod labels;
+mod monitor;
 mod music;
 mod project_env;
 mod project_notes;
@@ -46,6 +47,7 @@ pub fn run() {
             tracing::info!(data_dir = %dirs.root.display(), "starting Termlab");
             let daemon = daemon::Daemon::new(dirs.clone());
             tauri::async_runtime::spawn(daemon.clone().run(app.handle().clone()));
+            app.manage(monitor::Monitor::start());
             app.manage(AppState {
                 daemon,
                 data_dir: dirs.root,
@@ -80,6 +82,8 @@ pub fn run() {
             commands::open_transcript_link,
             commands::system_volume,
             commands::set_system_volume,
+            monitor::system_stats,
+            monitor::system_monitor,
             updates::update_check,
             updates::update_install,
             music::music_dock,

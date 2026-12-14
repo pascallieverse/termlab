@@ -256,7 +256,7 @@ h1, h2, h3 { margin: 0; }
 .hchip { padding: 4px 10px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); }
 .hchip.amber { background: #2a2112; border-color: #5a4318; color: var(--amber-text); }
 /* Narrower windows: the search button keeps its icon and shortcut, so the bar stays one row. */
-@media (max-width: 1400px) {
+@media (max-width: 1660px) {
   .search-btn .search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 /* Plan usage: a chip that opens the limits as bars. */
@@ -309,6 +309,53 @@ h1, h2, h3 { margin: 0; }
   font-size: 12px; font-weight: 400; line-height: 1.5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
+/* System monitor: the same chip and panel, for the computer itself. */
+.system-chip-part { white-space: nowrap; }
+.system-chip > svg { display: none; }
+.system-chip.warn > svg { color: var(--amber-text); }
+.system-chip.full > svg { color: var(--error-text); }
+/* Narrower windows: an icon, coloured when something is nearly full; the figures are in the panel. */
+@media (max-width: 1419px) {
+  .system-chip > svg { display: block; }
+  .system-chip-part { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+@media (max-width: 1230px) { .system-chip + .usage-panel { left: auto; right: 0; } }
+.system-charts { display: flex; flex-direction: column; gap: 12px; }
+.system-chart { display: flex; flex-direction: column; gap: 6px; }
+.system-chart strong { font-weight: 600; color: var(--text); }
+.system-chart strong.warn { color: var(--amber-text); }
+.system-chart strong.full { color: var(--error-text); }
+/* Always 0 to 100%. Room on the right, so the newest reading's dot isn't cut off. */
+.system-plot { position: relative; height: 44px; margin-right: 5px; border: solid var(--border); border-width: 1px 0; }
+.system-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+/* Cut off at the sides only, so a line at 0 or 100% keeps its full width. */
+.system-clip { position: absolute; inset: 0; clip-path: inset(-5px 0); }
+.system-layer, .system-live { position: absolute; inset: 0; }
+/* As long as the slide in SystemChip.tsx (OPEN_POLL_MS), so the dot stays on the line. */
+.system-live { pointer-events: none; transition: transform 1s linear; }
+@media (prefers-reduced-motion: reduce) { .system-live { transition: none; } }
+.system-plot svg * { vector-effect: non-scaling-stroke; }
+.system-grid { stroke: var(--border); stroke-width: 1; }
+.system-area { fill: var(--running); opacity: 0.1; }
+.system-line { fill: none; stroke: var(--running); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.system-crosshair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--outline-strong); pointer-events: none; }
+.system-marker {
+  position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+  background: var(--running); box-shadow: 0 0 0 2px var(--card); pointer-events: none;
+}
+.system-axis { display: flex; justify-content: space-between; margin-top: -6px; font-size: 11px; color: var(--faint); }
+.system-sessions { display: flex; flex-direction: column; gap: 2px; padding-top: 12px; border-top: 1px solid var(--border); }
+.system-row { display: grid; grid-template-columns: minmax(0, 1fr) 48px 64px; gap: 8px; align-items: center; font-size: 12.5px; }
+.system-row > :nth-child(n + 2) { text-align: right; font-variant-numeric: tabular-nums; }
+.system-row-head { font-size: 12px; color: var(--muted); padding-bottom: 4px; }
+button.system-row {
+  width: calc(100% + 16px); margin: 0 -8px; padding: 0 8px; min-height: 30px; border: 0; border-radius: 6px;
+  background: none; color: var(--text-2); text-align: left;
+}
+button.system-row:hover { background: var(--hover); color: var(--text); }
+.system-row-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.system-row-name svg { flex: none; }
+.system-row-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace { flex: 1; min-height: 0; display: flex; }
 .main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
 

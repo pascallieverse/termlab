@@ -115,6 +115,12 @@ export function formatTokens(n: number): string {
   return String(n);
 }
 
+/** Memory, counted as the systems' own monitors do (1 GB = 1024 MB). */
+export function formatMemory(bytes: number): string {
+  const mb = bytes / 1024 ** 2;
+  return mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+}
+
 export function formatCost(usd: number): string {
   return usd < 10 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(1)}`;
 }

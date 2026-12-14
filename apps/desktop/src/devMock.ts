@@ -4,9 +4,11 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import type { AgentId, AgentInfo, AgentInstall, Folder, LabelBook, Session } from "./api";
+import type { AgentId, AgentInfo, AgentInstall, Folder, LabelBook, Session, SystemSample } from "./api";
 
 const now = Date.now();
+let systemReadings = 0;
+const systemHistory: SystemSample[] = [];
 const min = 60_000;
 
 const folders: Folder[] = [
@@ -185,6 +187,21 @@ export function install() {
       }
       if (cmd === "detach_session" || cmd === "open_in_terminal" || cmd === "youtube_live_video") return null;
       if (cmd === "system_volume") return 24;
+      if (cmd === "system_stats") {
+        // The same every run, for the screenshots: starts at 34, 61 and 12%.
+        const t = systemReadings++;
+        const wave = (size: number, speed: number) => size * Math.sin(t / speed) * Math.cos(t / (speed * 2.7));
+        systemHistory.push({ at: Date.now(), cpuPercent: 34 + wave(30, 4), memoryUsed: (19.4 + wave(3, 15)) * 1024 ** 3, gpuPercent: 12 + wave(11, 6) });
+        return {
+          memoryTotal: 32 * 1024 ** 3, history: systemHistory.slice(-135),
+          sessions: a.sessions ? [
+            { id: "s1", cpuPercent: 3.2, memory: 612 * 1024 ** 2, processes: 5 },
+            { id: "s2", cpuPercent: 18.6, memory: 1.7 * 1024 ** 3, processes: 14 },
+            { id: "s3", cpuPercent: 0.4, memory: 188 * 1024 ** 2, processes: 2 },
+            { id: "s6", cpuPercent: 0, memory: 243 * 1024 ** 2, processes: 3 },
+          ] : null,
+        };
+      }
       // The real Danbooru, asked from the browser (the app asks it natively).
       if (cmd === "danbooru_posts") {
         const tags = [`rating:g score:>${a.minScore}`, ...(a.tags as string[])].join(" ");
