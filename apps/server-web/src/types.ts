@@ -106,6 +106,26 @@ export type StartSessionRequest = {
     notify?: boolean;
 };
 
+/** How busy a computer is at one moment (camelCase, as in the app). Percentages are of the whole computer. */
+export type SystemSample = {
+    at: number;
+    cpuPercent: number;
+    memoryUsed: number;
+    /** Null where the GPU doesn't report it. */
+    gpuPercent: number | null;
+};
+
+/** What one session's processes use (its agent and everything it started). */
+export type SessionShare = { id: string; cpuPercent: number; memory: number; processes: number };
+
+/** A machine's system monitor (Termlab 0.2.30+), measured while a page shows it. */
+export type MachineSystem = {
+    memoryTotal: number;
+    /** The last two minutes, oldest first. */
+    history: SystemSample[];
+    sessions: SessionShare[] | null;
+};
+
 /** A project's notes, as the machine last reported them. */
 export type ProjectNotes = {
     machine_id: number;

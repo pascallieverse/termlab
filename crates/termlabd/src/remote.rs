@@ -37,6 +37,7 @@ use termlab_core::model::{
 };
 use termlab_core::pty::PtyEvent;
 use termlab_core::remote::{PairRequest, RemoteControl, RemoteFuture, RemoteState, RemoteStatus};
+use termlab_core::system::Readings;
 use termlab_core::{CoreEvent, DataDirs, StartRequest, Termlab, git, labels, notes, screen};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
@@ -70,6 +71,8 @@ const NOTES_TICK: Duration = Duration::from_secs(2);
 /// The longest notes the server takes for one project.
 const NOTES_MAX: usize = 100_000;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How often the system monitor is read while a page on the server shows it.
+const SYSTEM_TICK: Duration = Duration::from_secs(2);
 
 /// What pairing returned; kept in `<data-dir>/remote.json` (mode 0600).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,6 +337,8 @@ impl Bridge {
         ping.reset();
         let mut notes_tick = tokio::time::interval(NOTES_TICK);
         notes_tick.reset();
+        // Measures the computer while a page on the server shows the system monitor.
+        let mut system: Option<JoinHandle<()>> = None;
 
         let mut heard = Instant::now();
         let result = loop {
@@ -351,6 +356,15 @@ impl Bridge {
                     let id = m["id"].as_str().and_then(|s| s.parse::<uuid::Uuid>().ok()).map(SessionId);
                     match m["type"].as_str().unwrap_or("") {
                         "command" => self.run_command(&m),
+                        "system.watch" => {
+                            if m["on"].as_bool() == Some(true) {
+                                if system.as_ref().is_none_or(|t| t.is_finished()) {
+                                    system = Some(spawn_system_monitor(out_tx.clone()));
+                                }
+                            } else if let Some(t) = system.take() {
+                                t.abort();
+                            }
+                        }
                         "watch" => if let Some(id) = id {
                             if m["on"].as_bool().unwrap_or(false) {
                                 // A (new) viewer: start over with a fresh snapshot.
@@ -466,6 +480,9 @@ impl Bridge {
 
         for (_, f) in forwarders {
             f.abort();
+        }
+        if let Some(t) = system {
+            t.abort();
         }
         for id in held.keys().copied().collect::<Vec<_>>() {
             self.give_back_size(&mut held, id);
@@ -1210,6 +1227,37 @@ fn restart_session(tl: &Arc<Termlab>, id: SessionId) -> Result<(), String> {
         std::thread::sleep(tick);
     }
     Err(last)
+}
+
+/// Reads the computer's CPU, memory and GPU, and each session's share, every [`SYSTEM_TICK`]
+/// until aborted; the server keeps the last two minutes for its pages.
+fn spawn_system_monitor(out: mpsc::Sender<String>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut readings = Some(Readings::default());
+        let mut tick = tokio::time::interval(SYSTEM_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            let Some(mut r) = readings.take() else { return };
+            let Ok((r, stats)) = tokio::task::spawn_blocking(move || {
+                let stats = r.read(true);
+                (r, stats)
+            })
+            .await
+            else {
+                return;
+            };
+            readings = Some(r);
+            let Some(sample) = stats.history.last() else { continue };
+            let frame = json!({
+                "type": "system", "memoryTotal": stats.memory_total, "sample": sample,
+                "sessions": stats.sessions,
+            });
+            if out.send(frame.to_string()).await.is_err() {
+                return;
+            }
+        }
+    })
 }
 
 // ---- terminal streaming ------------------------------------------------------------

@@ -157,3 +157,9 @@ export function compactNumber(n: number | null | undefined): string {
         .format(n)
         .toLowerCase();
 }
+
+/** "820 MB", "14.2 GB", as in the desktop app. */
+export function formatMemory(bytes: number): string {
+    const mb = bytes / 1024 ** 2;
+    return mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1024).toFixed(1)} GB`;
+}

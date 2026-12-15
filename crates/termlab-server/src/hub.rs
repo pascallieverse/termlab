@@ -1,7 +1,7 @@
 //! Live connections: paired machines and signed-in browsers, and who watches which
 //! terminal. A terminal streams only while at least one browser watches it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -28,7 +28,20 @@ struct BrowserConn {
     /// Web session this connection belongs to, so signing out closes it.
     web_session: i64,
     watching: HashSet<String>,
+    /// The page shows the system monitor (it's open and can be seen).
+    monitor: bool,
 }
+
+/// A machine's system monitor, while pages show it: the last two minutes.
+#[derive(Default)]
+struct SystemState {
+    memory_total: u64,
+    history: VecDeque<Value>,
+    sessions: Value,
+}
+
+/// A little more than the two minutes the charts show.
+const SYSTEM_HISTORY_MS: i64 = 135_000;
 
 #[derive(Default)]
 struct Inner {
@@ -41,6 +54,8 @@ struct Inner {
     /// Machines whose going offline was already reported, until they're back for good: a
     /// computer that sleeps comes online for a minute at each maintenance wake.
     offline_reported: HashSet<i64>,
+    /// Each machine's system monitor readings, while pages show them (memory only).
+    system: HashMap<i64, SystemState>,
 }
 
 #[derive(Default)]
@@ -91,6 +106,9 @@ impl Hub {
         for id in watched {
             send(&tx, &json!({ "type": "watch", "id": id, "on": true }));
         }
+        if g.browsers.values().any(|b| b.monitor) {
+            send(&tx, &json!({ "type": "system.watch", "on": true }));
+        }
         generation
     }
 
@@ -100,6 +118,7 @@ impl Hub {
         let mut g = self.lock();
         if g.machines.get(&machine).is_some_and(|m| m.conn == conn) {
             g.machines.remove(&machine);
+            g.system.remove(&machine);
             let generation = g.machine_generation.entry(machine).or_default();
             *generation += 1;
             let generation = *generation;
@@ -164,6 +183,70 @@ impl Hub {
             let _ = m.tx.send(Outgoing::Close);
         }
         g.watchers.retain(|_, (m, _)| *m != machine);
+        g.system.remove(&machine);
+    }
+
+    // ---- system monitor ----------------------------------------------------------------
+
+    /// A page shows the system monitor or stops showing it. Machines measure only while
+    /// at least one does.
+    pub fn set_monitor(&self, conn: u64, on: bool) {
+        let mut g = self.lock();
+        let before = g.browsers.values().any(|b| b.monitor);
+        if let Some(b) = g.browsers.get_mut(&conn) {
+            b.monitor = on;
+        }
+        Self::monitor_changed(&mut g, before);
+    }
+
+    fn monitor_changed(g: &mut Inner, before: bool) {
+        let now = g.browsers.values().any(|b| b.monitor);
+        if now == before {
+            return;
+        }
+        if !now {
+            g.system.clear();
+        }
+        for m in g.machines.values() {
+            send(&m.tx, &json!({ "type": "system.watch", "on": now }));
+        }
+    }
+
+    /// A reading from a machine: remembered, and returned as the message for pages. None
+    /// when no page asked for it (a late one).
+    pub fn system_reading(&self, machine: i64, msg: &Value) -> Option<Value> {
+        let mut g = self.lock();
+        if !g.browsers.values().any(|b| b.monitor) {
+            return None;
+        }
+        let sample = clean_sample(&msg["sample"])?;
+        let at = sample["at"].as_i64()?;
+        let state = g.system.entry(machine).or_default();
+        state.memory_total = msg["memoryTotal"].as_u64().unwrap_or(0);
+        // Newer ones too, left from before the computer's clock was set back.
+        state
+            .history
+            .retain(|s| s["at"].as_i64().is_some_and(|t| (0..=SYSTEM_HISTORY_MS).contains(&(at - t))));
+        state.history.push_back(sample.clone());
+        state.sessions = clean_sessions(&msg["sessions"]);
+        Some(json!({
+            "type": "system.updated", "machine_id": machine, "memoryTotal": state.memory_total,
+            "sample": sample, "sessions": state.sessions,
+        }))
+    }
+
+    /// Every machine's readings so far, for the overview.
+    pub fn system_all(&self) -> Vec<Value> {
+        self.lock()
+            .system
+            .iter()
+            .map(|(id, s)| {
+                json!({
+                    "machine_id": id, "memoryTotal": s.memory_total,
+                    "history": s.history, "sessions": s.sessions,
+                })
+            })
+            .collect()
     }
 
     // ---- browsers ----------------------------------------------------------------------
@@ -175,18 +258,21 @@ impl Hub {
                 tx,
                 web_session,
                 watching: HashSet::new(),
+                monitor: false,
             },
         );
     }
 
     pub fn browser_disconnected(&self, conn: u64) {
         let mut g = self.lock();
+        let before = g.browsers.values().any(|b| b.monitor);
         let Some(b) = g.browsers.remove(&conn) else {
             return;
         };
         for id in b.watching {
             Self::unwatch_locked(&mut g, conn, &id);
         }
+        Self::monitor_changed(&mut g, before);
     }
 
     /// Closes every browser connection of a web session (it signed out or was revoked).
@@ -329,6 +415,36 @@ impl Hub {
     }
 }
 
+/// A machine's reading, checked: percentages within 0–100, nothing else passed on.
+fn clean_sample(v: &Value) -> Option<Value> {
+    let percent = |p: &Value| p.as_f64().map(|p| p.clamp(0.0, 100.0));
+    Some(json!({
+        "at": v["at"].as_i64()?,
+        "cpuPercent": percent(&v["cpuPercent"])?,
+        "memoryUsed": v["memoryUsed"].as_u64()?,
+        "gpuPercent": percent(&v["gpuPercent"]),
+    }))
+}
+
+/// What each session uses: ids are session uuids; at most 200.
+fn clean_sessions(v: &Value) -> Value {
+    let Some(list) = v.as_array() else {
+        return Value::Null;
+    };
+    list.iter()
+        .filter_map(|s| {
+            let id = uuid::Uuid::parse_str(s["id"].as_str()?).ok()?;
+            Some(json!({
+                "id": id.to_string(),
+                "cpuPercent": s["cpuPercent"].as_f64()?.clamp(0.0, 100.0),
+                "memory": s["memory"].as_u64()?,
+                "processes": s["processes"].as_u64()?,
+            }))
+        })
+        .take(200)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +517,51 @@ mod tests {
         assert!(hub.machine_online(7));
         assert!(hub.machine_disconnected(7, 2).is_some());
         assert!(!hub.machine_online(7));
+    }
+
+    #[test]
+    fn machines_measure_while_a_page_shows_the_system_monitor() {
+        let hub = Hub::default();
+        let (mtx, mut mrx) = unbounded_channel();
+        hub.machine_connected(7, 1, mtx);
+        let (b1, _r1) = unbounded_channel();
+        let (b2, _r2) = unbounded_channel();
+        hub.browser_connected(10, 1, b1);
+        hub.browser_connected(11, 1, b2);
+        let reading = json!({
+            "memoryTotal": 1000,
+            "sample": { "at": 5000, "cpuPercent": 250.0, "memoryUsed": 400, "gpuPercent": null, "extra": "dropped" },
+            "sessions": [{ "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "cpuPercent": 3.5, "memory": 10, "processes": 2 }, { "id": "not-a-uuid", "cpuPercent": 1, "memory": 1, "processes": 1 }],
+        });
+        // Nobody looks: nothing kept.
+        assert!(hub.system_reading(7, &reading).is_none());
+
+        hub.set_monitor(10, true);
+        hub.set_monitor(11, true);
+        let m = texts(&mut mrx);
+        assert_eq!(m.len(), 1, "told once: {m:?}");
+        assert_eq!(m[0], json!({ "type": "system.watch", "on": true }));
+
+        let update = hub.system_reading(7, &reading).unwrap();
+        assert_eq!(update["sample"]["cpuPercent"], 100.0);
+        assert!(update["sample"]["extra"].is_null());
+        assert_eq!(update["sessions"].as_array().unwrap().len(), 1);
+        let mut later = reading.clone();
+        later["sample"]["at"] = json!(5000 + 200_000);
+        hub.system_reading(7, &later).unwrap();
+        // The first one is more than two minutes older: dropped.
+        assert_eq!(hub.system_all()[0]["history"].as_array().unwrap().len(), 1);
+
+        // A machine that connects while pages look is told straight away.
+        let (m2, mut m2rx) = unbounded_channel();
+        hub.machine_connected(8, 2, m2);
+        assert_eq!(texts(&mut m2rx)[0]["type"], "system.watch");
+
+        hub.set_monitor(10, false);
+        assert!(texts(&mut mrx).is_empty());
+        hub.browser_disconnected(11);
+        assert_eq!(texts(&mut mrx), [json!({ "type": "system.watch", "on": false })]);
+        assert!(hub.system_all().is_empty());
     }
 
     #[test]

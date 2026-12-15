@@ -220,6 +220,24 @@ export function installMock(mode: string): void {
     window.WebSocket = MockSocket;
 }
 
+/** studio-mac's CPU, memory and GPU, wandering a little each reading. */
+let load = { cpu: 34, memory: 0.71, gpu: 12 };
+function systemReading() {
+    const drift = (v: number, by: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v + (Math.random() - 0.5) * by));
+    load = { cpu: drift(load.cpu, 18, 4, 96), memory: drift(load.memory, 0.02, 0.55, 0.93), gpu: drift(load.gpu, 10, 0, 70) };
+    const total = 36 * 1024 ** 3;
+    return {
+        type: 'system.updated',
+        machine_id: 1,
+        memoryTotal: total,
+        sample: { at: Date.now(), cpuPercent: load.cpu, memoryUsed: Math.round(load.memory * total), gpuPercent: load.gpu },
+        sessions: [
+            { id: 'a1', cpuPercent: load.cpu * 0.4, memory: 1.8 * 1024 ** 3, processes: 7 },
+            { id: 'a2', cpuPercent: load.cpu * 0.15, memory: 620 * 1024 ** 2, processes: 3 },
+        ],
+    };
+}
+
 class MockSocket {
     static current: MockSocket | null = null;
     static OPEN = 1;
@@ -261,7 +279,18 @@ class MockSocket {
         if (msg.type === 'input' && msg.data) {
             this.emit({ type: 'output', id: msg.id, data: msg.data, snapshot: false, cols: null, rows: null });
         }
+        // As termlabd: system monitor readings every 2 s while a page shows it.
+        if (msg.type === 'monitor') {
+            window.clearInterval(this.monitor);
+            if (msg.on) {
+                const read = () => MockSocket.current === this && this.emit(systemReading());
+                read();
+                this.monitor = window.setInterval(read, 2000);
+            }
+        }
     }
+
+    monitor: number | undefined;
 
     close() {
         this.readyState = 3;

@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { useToast } from '@/components/el/toast';
-import type { ApprovalChoice, Machine, MachineProjects, PlanUsage, ProjectNotes, RemoteSession, StartSessionRequest } from '@/types';
+import type { ApprovalChoice, Machine, MachineProjects, MachineSystem, PlanUsage, ProjectNotes, RemoteSession, SessionShare, StartSessionRequest, SystemSample } from '@/types';
 
 export type Connection = 'connecting' | 'connected' | 'reconnecting';
 
@@ -31,7 +31,11 @@ type ServerMessage =
     | { type: 'session.start_result'; machine_id: number; request_id: string | null; id: string | null; error: string | null }
     | { type: 'output'; id: string; data: string; snapshot: boolean; cols: number | null; rows: number | null }
     | { type: 'watch'; id: string; live: boolean }
-    | { type: 'heartbeat' };
+    | { type: 'heartbeat' }
+    | { type: 'system.updated'; machine_id: number; memoryTotal: number; sample: SystemSample; sessions: SessionShare[] | null };
+
+/** How far back the system monitor's charts go, with a little to spare. */
+const SYSTEM_HISTORY_MS = 135_000;
 
 /** A server that sends heartbeats (every 20 s) and then nothing for this long is gone. */
 const SILENT_MS = 50_000;
@@ -51,6 +55,11 @@ type Live = {
     usage: Record<number, PlanUsage[]>;
     /** Each machine's projects (sidebar order) and installed agents, by machine id. */
     projects: Record<number, MachineProjects>;
+    /** Each machine's system monitor, by machine id: only while a page shows it. */
+    system: Record<number, MachineSystem>;
+    /** A system monitor is on screen: machines measure while one is (and the page can be
+     *  seen). Returns the function to call when it's gone. */
+    showMonitor: () => () => void;
     /** Actions sent but not yet confirmed by the machine, by session id. */
     pending: Record<string, string>;
     reload: () => Promise<void>;
@@ -100,6 +109,10 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     const [notes, setNotes] = useState<ProjectNotes[]>([]);
     const [usage, setUsage] = useState<Record<number, PlanUsage[]>>({});
     const [projects, setProjects] = useState<Record<number, MachineProjects>>({});
+    const [system, setSystem] = useState<Record<number, MachineSystem>>({});
+    /** System monitors on screen, and what the server was last told. */
+    const monitors = useRef(0);
+    const monitorSent = useRef(false);
     /** Session starts waiting for the machine's answer, by request id. */
     const starts = useRef(new Map<string, (r: { id: string | null; error: string | null }) => void>());
 
@@ -121,7 +134,9 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                 notes?: ProjectNotes[];
                 usage?: { machine_id: number; usage: PlanUsage[] }[];
                 projects?: MachineProjects[];
+                system?: ({ machine_id: number } & MachineSystem)[];
             }>('/api/overview');
+            setSystem(Object.fromEntries((data.system ?? []).map(({ machine_id, ...s }) => [machine_id, s])));
             setProjects(Object.fromEntries((data.projects ?? []).filter(Boolean).map((p) => [p.machine_id, p])));
             setMachines(data.machines);
             setSessions(data.sessions);
@@ -132,6 +147,34 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
             // 401 is handled by the API client; anything else retries on reconnect.
         }
     }, []);
+
+    /** Tells the server whether this page shows a system monitor now (`force`: also when unchanged). */
+    const syncMonitor = useCallback(
+        (force = false) => {
+            const on = monitors.current > 0 && document.visibilityState === 'visible';
+            if (!force && on === monitorSent.current) return;
+            monitorSent.current = on;
+            send({ type: 'monitor', on });
+        },
+        [send],
+    );
+
+    const showMonitor = useCallback(() => {
+        monitors.current += 1;
+        syncMonitor();
+
+        return () => {
+            monitors.current -= 1;
+            syncMonitor();
+        };
+    }, [syncMonitor]);
+
+    useEffect(() => {
+        const onVisible = () => syncMonitor();
+        document.addEventListener('visibilitychange', onVisible);
+
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, [syncMonitor]);
 
     useEffect(() => {
         let closed = false;
@@ -217,6 +260,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
             ws.onopen = () => {
                 attempt = 0;
                 heardAt = Date.now();
+                syncMonitor(true);
                 setConnection('connected');
                 // Catch up on anything missed while disconnected, and reopen terminal views.
                 void reload();
@@ -238,6 +282,16 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                     case 'heartbeat':
                         beats = true;
                         break;
+                    case 'system.updated': {
+                        const { machine_id, memoryTotal, sample, sessions: shares } = msg;
+                        setSystem((all) => {
+                            const before = all[machine_id]?.history ?? [];
+                            const history = [...before.filter((s) => s.at < sample.at && sample.at - s.at <= SYSTEM_HISTORY_MS), sample];
+
+                            return { ...all, [machine_id]: { memoryTotal, history, sessions: shares } };
+                        });
+                        break;
+                    }
                     case 'session.updated': {
                         const next = msg.session;
                         setSessions((list) =>
@@ -324,7 +378,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
             socket.current?.close();
             socket.current = null;
         };
-    }, [reload, onSignedOut]);
+    }, [reload, onSignedOut, syncMonitor]);
 
     const watch = useCallback(
         (id: string, listener: TerminalListener) => {
@@ -456,8 +510,8 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     );
 
     const value = useMemo<Live>(
-        () => ({ connection, loaded, sessions, machines, notes, usage, projects, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject }),
-        [connection, loaded, sessions, machines, notes, usage, projects, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject],
+        () => ({ connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject }),
+        [connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject],
     );
 
     return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

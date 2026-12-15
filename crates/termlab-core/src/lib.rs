@@ -19,6 +19,7 @@ pub mod screen;
 pub mod scrollback;
 pub mod service;
 pub mod status;
+pub mod system;
 pub mod transcript;
 pub mod transport;
 pub mod update;

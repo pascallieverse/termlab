@@ -13,12 +13,18 @@ regex = "1.13.1"
 rusqlite = { version = "0.42", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# The system monitor's CPU and memory figures, and each session's share (see system.rs).
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs", "net", "rt", "signal"] }
 tracing = "0.1.44"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 vt100 = "0.18.1"
 which = "8.0.6"
+
+# The system monitor's GPU figure, from Windows' performance counters (see system.rs).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Performance"] }
 
 [lints]
 workspace = true

@@ -251,7 +251,7 @@ async fn logout(State(app): State<AppRef>, owner: Option<Owner>) -> ApiResult<Re
 
 async fn overview(State(app): State<AppRef>, _o: Owner) -> ApiResult<Json<Value>> {
     Ok(Json(
-        json!({ "machines": sessions::machines(&app)?, "sessions": sessions::all(&app)?, "notes": sessions::notes(&app)?, "usage": sessions::usage(&app)?, "projects": sessions::projects(&app)? }),
+        json!({ "machines": sessions::machines(&app)?, "sessions": sessions::all(&app)?, "notes": sessions::notes(&app)?, "usage": sessions::usage(&app)?, "projects": sessions::projects(&app)?, "system": app.hub.system_all() }),
     ))
 }
 

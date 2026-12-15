@@ -9,6 +9,7 @@ import { StatusDot, StatusPill, StatusText } from '@/components/el/status';
 import { NewSessionDialog } from '@/components/remote/new-session-dialog';
 import { SessionFocus } from '@/components/remote/session-focus';
 import { useSessionMenu } from '@/components/remote/session-menu';
+import { SystemChip } from '@/components/remote/system-chip';
 import { UsageChip } from '@/components/remote/usage-chip';
 import { useNarrow } from '@/components/remote/use-narrow';
 import { BottomNav, Icon, TopBar } from '@/layouts/nav';
@@ -399,6 +400,7 @@ function DesktopLayout({
                     )}
                     <MachineSelect machines={machines} machineId={machineId} setMachineId={setMachineId} />
                     <ScreenChip machines={machines} machineId={machineId} />
+                    <SystemChip machineId={machineId} prefer={view === 'focus' ? current?.machine_id : undefined} onOpen={open} />
                     <UsageChip />
                 </div>
             </TopBar>
@@ -690,6 +692,7 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
         <div className="flex h-dvh flex-col overflow-hidden bg-bg text-sm leading-normal text-ink">
             <TopBar>
                 <div className="ml-auto flex min-w-0 items-center gap-2">
+                    <SystemChip machineId={machineId} onOpen={open} />
                     <UsageChip />
                     {canStart && (
                         <button type="button" className="icon-btn size-11" aria-label="New session" title="New session" onClick={() => startNew()}>

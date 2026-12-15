@@ -278,6 +278,12 @@ Server → browser:
   A snapshot resets the terminal: resize to `cols`×`rows` (when given), clear, then write.
 - `{ "type": "watch", "id": "…", "live": true|false }`. Whether the machine is streaming
   that terminal now.
+- `{ "type": "system.updated", "machine_id": 1, "memoryTotal": n, "sample": SystemSample, "sessions": SessionShare[] | null }`:
+  a machine's system monitor reading, every 2 s while some page shows it (Termlab 0.2.30+).
+  `SystemSample` is `{ at, cpuPercent, memoryUsed, gpuPercent | null }` (percentages 0–100 of
+  the whole computer); `SessionShare` is `{ id, cpuPercent, memory, processes }`, a session's
+  agent and everything it started. `/api/overview` has `system: { machine_id, memoryTotal,
+  history: SystemSample[], sessions }[]`, the last two minutes; kept in memory only.
 - `{ "type": "heartbeat" }` every 20 s. A page that heard one and then nothing for 50 s
   reconnects (and reloads `/api/overview`): its connection died without closing.
 
@@ -286,6 +292,8 @@ Browser → server:
 - `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes for a watched terminal.
 - `{ "type": "resize", "id": "…", "cols": 100, "rows": 30 }`: give a watched session this view's
   size (20–500 × 5–300); `{ "type": "resize", "id": "…", "release": true }` hands it back.
+- `{ "type": "monitor", "on": true|false }`: this page shows a system monitor now (and can be
+  seen). Machines measure only while at least one page does.
 
 ## Screen sessions
 
@@ -375,6 +383,8 @@ Machine → server:
 - `{ "type": "notes", "notes": { path, text, updated_at }[] }`: every project's notes, after
   connecting and whenever they change; replaces what the server had. (Termlab 0.2.9+.)
 - `{ "type": "usage", "usage": PlanUsage[] }`: plan usage, after connecting and when it changes.
+- `{ "type": "system", "memoryTotal": n, "sample": SystemSample, "sessions": SessionShare[] }`:
+  every 2 s after `system.watch` on, until it's off (0.2.30+).
 - `{ "type": "projects", "projects": […], "agents": […] }`: the project folders in sidebar order
   and the installed agents, after connecting and when folders change.
 - `{ "type": "labels", "labels": { id, name, color }[] }`: the session labels made in the app,
@@ -388,6 +398,8 @@ Server → machine:
 - `{ "type": "command", "id": "<uuid>", "command": "answer" | "message" | "stop" | "hold" | "unhold" | "rename" | "restart" | "fork" | "remove", "session_id": "…", "data": { "choice"?: ApprovalChoice, "text"?: string, "title"?: string } }`.
   `rename`, `restart`, `fork` and `remove` need Termlab 0.2.30+ (sessions that carry `live`).
 - `{ "type": "watch", "id": "…", "on": bool }`: start streaming (snapshot first) or stop.
+- `{ "type": "system.watch", "on": bool }`: a page shows the system monitor (sent on connect
+  too), or none does any more. While on, Termlab 0.2.30+ sends `system` every 2 s.
 - `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes from a viewer.
 - `{ "type": "resize", "id": "…", "cols": n, "rows": n }` / `{ …, "release": true }`: a viewer's
   size for the pty. Termlab gives the app's size back on release, when the last viewer stops

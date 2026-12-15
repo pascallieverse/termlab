@@ -1318,6 +1318,208 @@
     .usage-bar.full span {
         background: var(--color-bad-dot);
     }
+
+    /* Phones: the chips wrap onto a row of their own, so their panels hang from the whole
+       header, from edge to edge, instead of from a chip near the left. */
+    @media (max-width: 767px) {
+        .app-header {
+            position: relative;
+            z-index: 30;
+        }
+        .app-header .usage {
+            position: static;
+        }
+        .app-header .usage-panel {
+            left: 12px;
+            right: 12px;
+            width: auto;
+            max-height: calc(100dvh - 160px);
+            overflow-y: auto;
+        }
+    }
+
+    /* ---- system monitor (as in the desktop app's top bar) ---- */
+    .system-chip-part {
+        white-space: nowrap;
+    }
+    .system-chip > svg {
+        display: none;
+    }
+    .system-chip.warn > svg {
+        color: var(--color-amber-soft);
+    }
+    .system-chip.full > svg {
+        color: var(--color-bad);
+    }
+    /* Narrower windows: an icon, coloured when something is nearly full; the figures are in the panel. */
+    @media (max-width: 1360px) {
+        .system-chip > svg {
+            display: block;
+        }
+        .system-chip-part {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+        }
+    }
+    .system-panel {
+        width: min(360px, calc(100vw - 24px));
+    }
+    .system-charts {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+    .system-chart {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+    .system-chart strong {
+        font-weight: 600;
+        color: var(--color-ink);
+    }
+    .system-chart strong.warn {
+        color: var(--color-amber-soft);
+    }
+    .system-chart strong.full {
+        color: var(--color-bad);
+    }
+    /* Always 0 to 100%. Room on the right, so the newest reading's dot isn't cut off. */
+    .system-plot {
+        position: relative;
+        height: 44px;
+        margin-right: 5px;
+        border: solid var(--color-line);
+        border-width: 1px 0;
+        touch-action: none;
+    }
+    .system-plot svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+    }
+    /* Cut off at the sides only, so a line at 0 or 100% keeps its full width. */
+    .system-clip {
+        position: absolute;
+        inset: 0;
+        clip-path: inset(-5px 0);
+    }
+    .system-layer,
+    .system-live {
+        position: absolute;
+        inset: 0;
+    }
+    /* As long as the slide in system-chip.tsx (TICK_MS), so the dot stays on the line. */
+    .system-live {
+        pointer-events: none;
+        transition: transform 2s linear;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .system-live {
+            transition: none;
+        }
+    }
+    .system-plot svg * {
+        vector-effect: non-scaling-stroke;
+    }
+    .system-grid {
+        stroke: var(--color-line);
+        stroke-width: 1;
+    }
+    .system-area {
+        fill: var(--color-info-dot);
+        opacity: 0.1;
+    }
+    .system-line {
+        fill: none;
+        stroke: var(--color-info-dot);
+        stroke-width: 2;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+    }
+    .system-crosshair {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: var(--color-outline-strong);
+        pointer-events: none;
+    }
+    .system-marker {
+        position: absolute;
+        width: 8px;
+        height: 8px;
+        margin: -4px 0 0 -4px;
+        border-radius: 50%;
+        background: var(--color-info-dot);
+        box-shadow: 0 0 0 2px var(--color-panel);
+        pointer-events: none;
+    }
+    .system-axis {
+        display: flex;
+        justify-content: space-between;
+        margin-top: -6px;
+        font-size: 11px;
+        color: var(--color-faint);
+    }
+    .system-sessions {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding-top: 12px;
+        border-top: 1px solid var(--color-line);
+    }
+    .system-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 48px 64px;
+        gap: 8px;
+        align-items: center;
+        font-size: 12.5px;
+    }
+    .system-row > :nth-child(n + 2) {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .system-row-head {
+        padding-bottom: 4px;
+        font-size: 12px;
+        color: var(--color-dim);
+    }
+    button.system-row {
+        width: calc(100% + 16px);
+        min-height: 30px;
+        margin: 0 -8px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--color-ink-soft);
+        text-align: left;
+        cursor: pointer;
+    }
+    button.system-row:hover {
+        background: var(--color-hover);
+        color: var(--color-ink);
+    }
+    .system-row-name {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+    }
+    .system-row-name svg {
+        flex: none;
+    }
+    .system-row-name > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
 }
 
 /* Thin, dark scrollbars, as in the desktop app's WebView. */

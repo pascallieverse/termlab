@@ -24,8 +24,6 @@ tokio = { version = "1.54.1", features = ["sync", "time", "macros", "rt", "proce
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tauri-plugin-updater = "2"
-# The CPU and memory figures in the header, and each session's share (see monitor.rs).
-sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 # Stations load their player page with an https base URL (see station.rs), which takes
 # each platform's own web view API.
@@ -35,10 +33,6 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
-
-# The GPU figure, from Windows' performance counters (see monitor.rs).
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_System_Performance"] }
 
 [lints]
 workspace = true

@@ -293,6 +293,12 @@ fn handle_machine(app: &AppRef, machine: i64, text: &str) {
                     .broadcast(&json!({ "type": "machine.updated", "machine": m }));
             }
         }
+        // The system monitor's reading, while pages show it (Termlab 0.2.30+).
+        "system" => {
+            if let Some(update) = app.hub.system_reading(machine, &msg) {
+                app.hub.broadcast(&update);
+            }
+        }
         "snapshot" => {
             let list = msg["sessions"].as_array().cloned().unwrap_or_default();
             sessions::snapshot(app, machine, list);
@@ -462,6 +468,10 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
                 Some(Ok(Message::Text(t))) => {
                     heard = Instant::now();
                     let Ok(m) = serde_json::from_str::<BrowserMsg>(t.as_str()) else { continue };
+                    if m.kind == "monitor" {
+                        app.hub.set_monitor(conn, m.on.unwrap_or(false));
+                        continue;
+                    }
                     let Some(id) = m.id else { continue };
                     match m.kind.as_str() {
                         "watch" => {

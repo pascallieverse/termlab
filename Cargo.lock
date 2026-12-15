@@ -5957,6 +5957,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -5964,6 +5965,7 @@ dependencies = [
  "uuid",
  "vt100",
  "which",
+ "windows",
 ]
 
 [[package]]
@@ -5975,7 +5977,6 @@ dependencies = [
  "objc2-web-kit",
  "serde",
  "serde_json",
- "sysinfo",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -5987,7 +5988,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "webkit2gtk",
- "windows",
 ]
 
 [[package]]
