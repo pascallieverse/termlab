@@ -1248,7 +1248,9 @@ fn spawn_system_monitor(out: mpsc::Sender<String>) -> JoinHandle<()> {
                 return;
             };
             readings = Some(r);
-            let Some(sample) = stats.history.last() else { continue };
+            let Some(sample) = stats.history.last() else {
+                continue;
+            };
             let frame = json!({
                 "type": "system", "memoryTotal": stats.memory_total, "sample": sample,
                 "sessions": stats.sessions,

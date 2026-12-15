@@ -1920,7 +1920,10 @@ impl Termlab {
             .map(|a| (a.can_resume(), a.can_fork()))
             .unwrap_or((false, false));
         // A terminal "resumes" as a fresh shell in the same session.
-        ((resume && known) || rec.agent == AgentId::Shell, fork && known)
+        (
+            (resume && known) || rec.agent == AgentId::Shell,
+            fork && known,
+        )
     }
 
     /// Unified diff since the session's start commit.

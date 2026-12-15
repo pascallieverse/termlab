@@ -224,9 +224,11 @@ impl Hub {
         let state = g.system.entry(machine).or_default();
         state.memory_total = msg["memoryTotal"].as_u64().unwrap_or(0);
         // Newer ones too, left from before the computer's clock was set back.
-        state
-            .history
-            .retain(|s| s["at"].as_i64().is_some_and(|t| (0..=SYSTEM_HISTORY_MS).contains(&(at - t))));
+        state.history.retain(|s| {
+            s["at"]
+                .as_i64()
+                .is_some_and(|t| (0..=SYSTEM_HISTORY_MS).contains(&(at - t)))
+        });
         state.history.push_back(sample.clone());
         state.sessions = clean_sessions(&msg["sessions"]);
         Some(json!({
@@ -560,7 +562,10 @@ mod tests {
         hub.set_monitor(10, false);
         assert!(texts(&mut mrx).is_empty());
         hub.browser_disconnected(11);
-        assert_eq!(texts(&mut mrx), [json!({ "type": "system.watch", "on": false })]);
+        assert_eq!(
+            texts(&mut mrx),
+            [json!({ "type": "system.watch", "on": false })]
+        );
         assert!(hub.system_all().is_empty());
     }
 
