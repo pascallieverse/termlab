@@ -7,6 +7,7 @@ pub mod env;
 pub mod error;
 pub mod git;
 pub mod hooks;
+pub mod instructions;
 pub mod install;
 pub mod ipc;
 pub mod labels;

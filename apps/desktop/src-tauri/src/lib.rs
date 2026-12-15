@@ -3,6 +3,7 @@
 
 mod commands;
 mod daemon;
+mod global_instructions;
 mod labels;
 mod monitor;
 mod music;
@@ -59,6 +60,9 @@ pub fn run() {
             project_env::save_project_env,
             project_notes::read_project_notes,
             project_notes::save_project_notes,
+            global_instructions::global_instructions,
+            global_instructions::save_global_instructions,
+            global_instructions::apply_global_instructions,
             labels::read_labels,
             labels::save_label,
             labels::delete_label,

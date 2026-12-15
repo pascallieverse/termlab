@@ -8,6 +8,7 @@ import { api, type AgentAction, type AgentId, type AgentInfo, type AgentInstall,
 import { AnimeArtSearch } from "./AnimeArtSearch";
 import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, setAnimeArtSource } from "./AnimeCard";
 import { Dialog } from "./Dialog";
+import { InstructionsSection } from "./InstructionsSection";
 import { RemoteSection } from "./RemoteSection";
 import {
   MUSIC_SERVICES,
@@ -30,7 +31,7 @@ import {
 } from "./prefs";
 import { useStore } from "./store";
 import { THEMES, THEME_EVENT, chooseTheme, currentTheme, type ThemeId } from "./themes";
-import { Icon, Kbd, Logo, Monogram } from "./ui";
+import { Icon, Kbd, Logo, Monogram, shortPath } from "./ui";
 import { UpdateSettings, useAppUpdate } from "./updates";
 import { SHORTCUTS, comboFromEvent, comboProblem, formatCombo, type Combo, type ShortcutId } from "./keybindings";
 import {
@@ -44,7 +45,16 @@ import {
   useBindings,
 } from "./shortcuts";
 
-type SectionId = "general" | "notifications" | "remote" | "appearance" | "terminal" | "agents" | "shortcuts" | "about";
+type SectionId =
+  | "general"
+  | "notifications"
+  | "remote"
+  | "appearance"
+  | "terminal"
+  | "agents"
+  | "instructions"
+  | "shortcuts"
+  | "about";
 
 const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]["name"]; desc: string }[] = [
   { id: "general", label: "General", icon: "sliders", desc: "How new sessions start, and the background service." },
@@ -53,6 +63,12 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
   { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the header and sidebar extras." },
   { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
   { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
+  {
+    id: "instructions",
+    label: "Instructions",
+    icon: "note",
+    desc: "One set of instructions that every agent follows, in every new session.",
+  },
   { id: "shortcuts", label: "Shortcuts", icon: "keyboard", desc: "Keyboard shortcuts, and the keys that trigger them." },
   { id: "about", label: "About", icon: "info", desc: "Version and updates." },
 ];
@@ -157,6 +173,7 @@ export function SettingsDialog() {
             {section === "appearance" && <AppearanceSection />}
             {section === "terminal" && <TerminalSection />}
             {section === "agents" && <AgentsSection />}
+            {section === "instructions" && <InstructionsSection Group={Group} Row={Row} />}
             {section === "shortcuts" && <ShortcutsSection />}
             {section === "about" && <AboutSection version={version} />}
           </div>
@@ -745,11 +762,6 @@ function RunLog({ run }: { run: AgentInstall }) {
       <InstallOutput text={run.output} running={run.state === "running"} />
     </div>
   );
-}
-
-/** `/Users/me/.local/bin/vibe` as `~/.local/bin/vibe`. */
-function shortPath(path: string): string {
-  return path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\])/, "~");
 }
 
 /** An installed agent's details, and its update and uninstall with the commands they run. */

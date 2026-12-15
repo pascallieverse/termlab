@@ -39,6 +39,30 @@ export interface ProjectNotes {
   updatedAt: number | null;
 }
 
+/**
+ * Global instructions: one text every agent follows, kept between Termlab's marker lines in
+ * each agent's own instructions file (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, …; see
+ * global_instructions.rs). Agents that share a file (Gemini CLI and Antigravity) are one entry.
+ */
+export interface GlobalInstructions {
+  text: string;
+  updatedAt: number | null;
+  files: InstructionsFile[];
+}
+
+export interface InstructionsFile {
+  /** For turning it off: the agent it belongs to. */
+  id: string;
+  path: string;
+  /** The agents that read it. */
+  agents: AgentId[];
+  /** Whether the text should go in it. */
+  on: boolean;
+  /** Termlab only writes files of installed agents. */
+  state: "in_sync" | "outdated" | "not_installed" | "error";
+  error: string | null;
+}
+
 /** A label the user made: a name and a colour (see sessionLabels.ts), put on any number of sessions. */
 export interface Label {
   id: number;
@@ -399,6 +423,14 @@ export const api = {
   screenSet: (enabled: boolean, confirm: boolean) => invoke<ScreenStatus>("screen_set", { enabled, confirm }),
   screenRequestPermission: (kind: "screen" | "input") => invoke<null>("screen_request_permission", { kind }),
   screenStop: () => invoke<null>("screen_stop"),
+  /** The global instructions and where each agent's file stands. `installed`: the agents to write for. */
+  globalInstructions: (installed: AgentId[]) => invoke<GlobalInstructions>("global_instructions", { installed }),
+  /** Saves them and writes every installed agent's file to match (blank text takes them out). */
+  saveGlobalInstructions: (text: string, off: string[], installed: AgentId[]) =>
+    invoke<GlobalInstructions>("save_global_instructions", { text, off, installed }),
+  /** Writes the files to match what's saved, e.g. once an agent is installed. */
+  applyGlobalInstructions: (installed: AgentId[]) =>
+    invoke<GlobalInstructions>("apply_global_instructions", { installed }),
   /** Replaces a project's notes; blank text removes them. */
   saveProjectNotes: (project: string, text: string) =>
     invoke<ProjectNotes>("save_project_notes", { project, text }),

@@ -17,6 +17,20 @@ const folders: Folder[] = [
   { id: 3, name: "infra", path: "/Users/demo/work/platform/infra", addedAt: now, sortOrder: 2 },
 ];
 
+const globalInstructions = { text: "", off: [] as string[], updatedAt: null as number | null };
+const INSTRUCTION_FILES: [string, string, string[]][] = [
+  ["claude", "/Users/demo/.claude/CLAUDE.md", ["claude", "opencode"]],
+  ["codex", "/Users/demo/.codex/AGENTS.md", ["codex"]],
+  ["gemini", "/Users/demo/.gemini/GEMINI.md", ["gemini", "antigravity"]],
+  ["copilot", "/Users/demo/.copilot/copilot-instructions.md", ["copilot"]],
+  ["qwen", "/Users/demo/.qwen/QWEN.md", ["qwen"]],
+  ["amp", "/Users/demo/.config/amp/AGENTS.md", ["amp"]],
+  ["droid", "/Users/demo/.factory/AGENTS.md", ["droid"]],
+  ["goose", "/Users/demo/.config/goose/.goosehints", ["goose"]],
+  ["vibe", "/Users/demo/.vibe/AGENTS.md", ["vibe"]],
+  ["crush", "/Users/demo/.config/crush/CRUSH.md", ["crush"]],
+];
+
 const notes = new Map<string, { text: string; updatedAt: number | null }>([
   ["/Users/demo/code/billing-api", { text: "Staging: billing-staging.internal (VPN)\n\n- Retries move to the queue worker; keep the cron until 0042 is deployed\n- Invoice PDF templates are shared with web-dashboard", updatedAt: now - 3 * 3_600_000 }],
 ]);
@@ -216,6 +230,25 @@ export function install() {
       if (cmd.startsWith("station_")) return null;
       if (cmd.startsWith("music_") || cmd === "open_external" || cmd === "open_transcript_link" || cmd === "set_system_volume") return null;
       if (cmd.startsWith("plugin:notification")) return true;
+      if (cmd === "global_instructions" || cmd === "save_global_instructions" || cmd === "apply_global_instructions") {
+        if (cmd === "save_global_instructions") {
+          const text = a.text as string;
+          if (text.trim() !== globalInstructions.text.trim()) globalInstructions.updatedAt = Date.now();
+          globalInstructions.text = text;
+          globalInstructions.off = a.off as string[];
+        }
+        const installed = a.installed as string[];
+        const { text, off, updatedAt } = globalInstructions;
+        return {
+          text,
+          updatedAt,
+          files: INSTRUCTION_FILES.map(([id, path, agents]) => {
+            const on = !off.includes(id);
+            const isInstalled = agents.some((x) => installed.includes(x));
+            return { id, path, agents, on, state: isInstalled ? "in_sync" : "not_installed", error: null };
+          }),
+        };
+      }
       if (cmd === "read_project_notes") return notes.get(a.project as string) ?? { text: "", updatedAt: null };
       if (cmd === "save_project_notes") {
         const text = a.text as string;

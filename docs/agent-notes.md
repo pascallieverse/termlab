@@ -331,6 +331,34 @@ Read-only, verified against Claude Code 2.1.296 to 2.1.323:
 - **Sub-agent steps**: a Claude sub-agent's transcript marks every line `isSidechain`; a
   Codex sub-agent's rollout is read only if its `parent_thread_id` is the session's.
 
+## Global instructions: each agent's user-level file
+
+Settings › Agents › Global instructions keeps one text in every installed agent's own
+instructions file, between `<!-- termlab:global-instructions … -->` and
+`<!-- /termlab:global-instructions -->` (`crates/termlab-core/src/instructions.rs`). Only the
+block is Termlab's; the rest of the file is left byte for byte, writes go through symlinks, and
+CRLF files stay CRLF. Files of agents that aren't installed are never created, only cleaned up.
+
+| Agent | File | Moved by | Checked |
+|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` | `CLAUDE_CONFIG_DIR` | installed 2.1.347 |
+| Codex | `~/.codex/AGENTS.override.md` if it has text, else `~/.codex/AGENTS.md` (only one is read) | `CODEX_HOME` | source, 0.177.4 |
+| Gemini CLI | `~/.gemini/GEMINI.md`, or the first name in `context.fileName` of `~/.gemini/settings.json` | `GEMINI_CLI_HOME` (stands in for the home folder) | installed bundle |
+| Antigravity | `~/.gemini/GEMINI.md` (also reads `~/.gemini/AGENTS.md` and `~/.gemini/config/…`; symlinks to one file are read once) | none | installed `agy` |
+| OpenCode | the **first that exists** of `~/.config/opencode/AGENTS.md`, `~/.claude/CLAUDE.md`. Termlab never creates its own file, since that would cut off Claude's; while it has none it shares Claude's | `XDG_CONFIG_HOME`; `OPENCODE_DISABLE_CLAUDE_CODE(_PROMPT)` drops the fallback | installed binary |
+| Copilot CLI | `~/.copilot/copilot-instructions.md` | `COPILOT_HOME` | docs, 1.0.126 |
+| Qwen Code | `~/.qwen/QWEN.md` (also loads `~/.qwen/AGENTS.md`) | `QWEN_HOME` | source, 0.30.1 |
+| Amp | `~/.config/amp/AGENTS.md` (also `~/.config/AGENTS.md`) | none documented | docs |
+| Droid | `~/.factory/AGENTS.md` | none | docs |
+| Goose | `~/.config/goose/.goosehints`; Windows `%APPDATA%\Block\goose\config\.goosehints` | `GOOSE_PATH_ROOT` (`<root>/config/`), `XDG_CONFIG_HOME` | source, 1.63.0 |
+| Mistral Vibe | `~/.vibe/AGENTS.md` | `VIBE_HOME` | installed, source |
+| Crush | `~/.config/crush/CRUSH.md` (default of `options.global_context_paths`) | `CRUSH_GLOBAL_CONFIG`, `XDG_CONFIG_HOME` | source (main) |
+| Cursor CLI | none: rules come from the Cursor account | | docs |
+| Aider | none: only files listed under `read:` in `~/.aider.conf.yml` | | source, 0.86.0 |
+
+Checked 2026-12-15. "installed" means the string was found in the binary or bundle on the
+development Mac.
+
 ## Sessions survive a background-service restart
 
 An agent runs in a terminal owned by `termlabd`, and a terminal can't outlive its owner. When

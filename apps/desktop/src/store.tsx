@@ -231,6 +231,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const [agents, setAgents] = useState<AgentInfo[] | null>(null);
   const [daemon, setDaemon] = useState<DaemonStatus>({ connected: false, message: null });
+  // Global instructions go into each installed agent's own file: bring them up to date when
+  // the app starts and when an agent is installed or removed. Files already up to date aren't
+  // touched.
+  const installedKey = (agents ?? []).filter((a) => a.installed && a.agent !== "shell").map((a) => a.agent).join(",");
+  useEffect(() => {
+    if (agents === null) return;
+    void api.applyGlobalInstructions((installedKey ? installedKey.split(",") : []) as AgentId[]).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installedKey, agents === null]);
   // False until the first list of sessions arrives: a saved layout isn't judged against nothing.
   const [loaded, setLoaded] = useState(false);
   const [paneGroups, setPaneGroups] = useState(loadPanes);

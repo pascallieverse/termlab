@@ -1079,6 +1079,27 @@ legend.label { margin-bottom: 8px; }
 .agent-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-version, .agent-row .tag { flex: 0 0 auto; }
 .tag.small { font-size: 11px; padding: 1px 7px; font-weight: 400; }
+.tag.warn { border-color: color-mix(in srgb, var(--amber-text) 45%, transparent); color: var(--amber-text); }
+/* Settings › Instructions: the card is the editor's frame. */
+.instructions-editor { display: flex; flex-direction: column; }
+.instructions-editor:focus-within { box-shadow: inset 0 0 0 1px var(--focus-border); border-radius: 10px; }
+.instructions-text {
+  display: block; width: 100%; min-height: 220px; padding: 16px 18px; resize: vertical;
+  border: 0; outline: none; background: transparent; color: var(--text);
+  font: inherit; font-size: 14px; line-height: 1.6;
+}
+.instructions-text::placeholder { color: var(--muted); opacity: 0.7; }
+.instructions-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 18px 14px; }
+.instructions-examples .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; }
+.instructions-examples .chip:hover { color: var(--text); border-color: var(--outline-strong); }
+.instructions-foot {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 8px 18px; border-top: 1px solid var(--border);
+}
+.instructions-status { display: inline-flex; align-items: center; gap: 5px; }
+.instructions-problem { color: var(--amber-text); }
+.instructions-file.off .monogram { filter: grayscale(1); opacity: 0.5; }
+.instructions-file.off .agent-name { color: var(--muted); }
 
 .shortcut-row { min-height: 44px; justify-content: space-between; }
 .shortcut-keys { display: flex; gap: 4px; flex: 0 0 auto; }

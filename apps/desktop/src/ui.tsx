@@ -244,3 +244,8 @@ export function Logo() {
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
+
+/** `/Users/me/.local/bin/vibe` as `~/.local/bin/vibe`. */
+export function shortPath(path: string): string {
+  return path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[/\\])/, "~");
+}
