@@ -284,6 +284,9 @@ Server → browser:
   the whole computer); `SessionShare` is `{ id, cpuPercent, memory, processes }`, a session's
   agent and everything it started. `/api/overview` has `system: { machine_id, memoryTotal,
   history: SystemSample[], sessions }[]`, the last two minutes; kept in memory only.
+- `{ "type": "updates.updated", "updates": Updates }`: the server found a newer release. `Updates`
+  is `{ current, enabled, latest: { version, url, published_at, checked_at } | null, available,
+  install: "docker" | "binary", arch }`; `/api/overview` has it as `updates`.
 - `{ "type": "heartbeat" }` every 20 s. A page that heard one and then nothing for 50 s
   reconnects (and reloads `/api/overview`): its connection died without closing.
 

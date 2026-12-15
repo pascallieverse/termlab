@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppState } from '@/app-state';
+import { useLive } from '@/live/LiveProvider';
 import { cn } from '@/lib/utils';
 import { Icon, type IconName } from './nav';
 
@@ -73,6 +74,7 @@ export function SettingsLayout({
 }) {
     const { state } = useAppState();
     const [slot, setSlot] = useState<HTMLElement | null>(null);
+    const update = useLive().updates?.available ?? false;
 
     return (
         <Overlay label="Settings">
@@ -91,6 +93,11 @@ export function SettingsLayout({
                                 >
                                     <Icon name={s.icon} />
                                     <span className="settings-tab-label">{s.label}</span>
+                                    {s.id === 'about' && update && (
+                                        <span className="dot" style={{ background: 'var(--color-amber)' }} title="Update available">
+                                            <span className="sr-only">(update available)</span>
+                                        </span>
+                                    )}
                                 </Link>
                             ))}
                         </div>

@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { api, errorMessage } from '@/lib/api';
 import { useToast } from '@/components/el/toast';
-import type { ApprovalChoice, Machine, MachineProjects, MachineSystem, PlanUsage, ProjectNotes, RemoteSession, SessionShare, StartSessionRequest, SystemSample } from '@/types';
+import type { ApprovalChoice, Machine, MachineProjects, MachineSystem, PlanUsage, ProjectNotes, RemoteSession, SessionShare, StartSessionRequest, SystemSample, Updates } from '@/types';
 
 export type Connection = 'connecting' | 'connected' | 'reconnecting';
 
@@ -32,6 +32,7 @@ type ServerMessage =
     | { type: 'output'; id: string; data: string; snapshot: boolean; cols: number | null; rows: number | null }
     | { type: 'watch'; id: string; live: boolean }
     | { type: 'heartbeat' }
+    | { type: 'updates.updated'; updates: Updates }
     | { type: 'system.updated'; machine_id: number; memoryTotal: number; sample: SystemSample; sessions: SessionShare[] | null };
 
 /** How far back the system monitor's charts go, with a little to spare. */
@@ -55,6 +56,8 @@ type Live = {
     usage: Record<number, PlanUsage[]>;
     /** Each machine's projects (sidebar order) and installed agents, by machine id. */
     projects: Record<number, MachineProjects>;
+    /** This server's version and the latest release; null from servers before 0.2.31. */
+    updates: Updates | null;
     /** Each machine's system monitor, by machine id: only while a page shows it. */
     system: Record<number, MachineSystem>;
     /** A system monitor is on screen: machines measure while one is (and the page can be
@@ -110,6 +113,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     const [usage, setUsage] = useState<Record<number, PlanUsage[]>>({});
     const [projects, setProjects] = useState<Record<number, MachineProjects>>({});
     const [system, setSystem] = useState<Record<number, MachineSystem>>({});
+    const [updates, setUpdates] = useState<Updates | null>(null);
     /** System monitors on screen, and what the server was last told. */
     const monitors = useRef(0);
     const monitorSent = useRef(false);
@@ -135,7 +139,9 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                 usage?: { machine_id: number; usage: PlanUsage[] }[];
                 projects?: MachineProjects[];
                 system?: ({ machine_id: number } & MachineSystem)[];
+                updates?: Updates;
             }>('/api/overview');
+            setUpdates(data.updates ?? null);
             setSystem(Object.fromEntries((data.system ?? []).map(({ machine_id, ...s }) => [machine_id, s])));
             setProjects(Object.fromEntries((data.projects ?? []).filter(Boolean).map((p) => [p.machine_id, p])));
             setMachines(data.machines);
@@ -281,6 +287,9 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                 switch (msg.type) {
                     case 'heartbeat':
                         beats = true;
+                        break;
+                    case 'updates.updated':
+                        setUpdates(msg.updates);
                         break;
                     case 'system.updated': {
                         const { machine_id, memoryTotal, sample, sessions: shares } = msg;
@@ -510,8 +519,8 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     );
 
     const value = useMemo<Live>(
-        () => ({ connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject }),
-        [connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject],
+        () => ({ connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject }),
+        [connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject],
     );
 
     return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

@@ -102,7 +102,7 @@ export function installMock(mode: string): void {
         const path = url.split('?')[0];
         await new Promise((r) => setTimeout(r, 150));
 
-        if (path === '/api/state') return json({ setup_required: setupRequired, signed_in: signedIn, version: '0.2.7', server_name: 'termlab.example.com', vapid_public_key: null });
+        if (path === '/api/state') return json({ setup_required: setupRequired, signed_in: signedIn, version: '0.2.30', server_name: 'termlab.example.com', vapid_public_key: null });
         if (path === '/api/setup/start') return json({ totp_secret: 'JBSWY3DPEHPK3PXP', otpauth_url: 'otpauth://totp/Termlab?secret=JBSWY3DPEHPK3PXP', qr_svg: QR });
         if (path === '/api/setup/finish' || path === '/api/login') {
             setupRequired = false;
@@ -116,6 +116,7 @@ export function installMock(mode: string): void {
         if (path === '/api/overview') return json({
                 machines,
                 sessions: sessions.map((s, i) => ({ ...s, directory: `/Users/me/Code/${s.project}`, project_order: i, created_at: Date.now() - i * 60_000, on_hold: s.on_hold ?? s.id === 'a3' })),
+                updates: { current: '0.2.30', enabled: true, available: true, install: 'binary', arch: 'x86_64', latest: { version: '0.2.31', url: 'https://github.com/pascallieverse/termlab/releases/tag/v0.2.31', published_at: ago(7200), checked_at: ago(600) } },
                 notes: [{ machine_id: 1, path: '/Users/me/Code/api-server', text: '- Deploy with ./deploy.sh\n- Staging DB resets nightly', updated_at: Date.now() }],
                 projects: [
                     { machine_id: 1, projects: [...new Set(sessions.filter((x) => x.machine_id === 1).map((x) => x.project)), 'mobile-app', 'marketing-site'].map((name, i) => ({ id: i + 1, name, path: `/Users/me/Code/${name}`, order: i })), agents: [{ agent: 'claude', name: 'Claude Code', model_flag: true, models: ['opus', 'sonnet'] }, { agent: 'codex', name: 'Codex', model_flag: true, models: [] }, { agent: 'shell', name: 'Terminal', model_flag: false, models: [] }] },

@@ -14,6 +14,7 @@ mod incoming;
 mod notify;
 mod screen;
 mod sessions;
+mod updates;
 mod util;
 mod web;
 mod ws;
@@ -57,6 +58,8 @@ pub struct App {
     pub vapid: ES256KeyPair,
     /// For web push. Webhooks build their own client per delivery (pinned address).
     pub http: reqwest::Client,
+    /// The latest release, for "a newer version is out".
+    pub updates: updates::Updates,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -130,6 +133,7 @@ pub fn build_app(cfg: Config) -> anyhow::Result<AppRef> {
         label_waits: incoming::LabelWaits::default(),
         vapid,
         http,
+        updates: updates::Updates::default(),
     }))
 }
 
@@ -159,6 +163,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("listening on {listen}"))?;
     tracing::info!(%listen, public_url = %app.cfg.public_url, "termlab-server started");
+    updates::spawn(app.clone());
     // No Nagle: screen frames and their acknowledgements are small and latency-bound.
     let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
         let _ = tcp.set_nodelay(true);

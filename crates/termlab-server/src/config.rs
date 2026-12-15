@@ -58,6 +58,11 @@ pub struct ServeArgs {
     /// A name for this server, shown in the web UI and to Termlab when pairing.
     #[arg(long, env = "TERMLAB_SERVER_NAME", default_value = "Termlab Server")]
     pub server_name: String,
+
+    /// Look on GitHub for a newer release (at start and every six hours), to say so in the
+    /// web UI. Nothing is downloaded or installed.
+    #[arg(long, env = "TERMLAB_UPDATE_CHECK", default_value_t = true, action = clap::ArgAction::Set)]
+    pub update_check: bool,
 }
 
 /// Settings the running server uses.
@@ -71,6 +76,7 @@ pub struct Config {
     pub trust_proxy: bool,
     pub allow_private_webhooks: bool,
     pub server_name: String,
+    pub update_check: bool,
 }
 
 impl Config {
@@ -90,6 +96,7 @@ impl Config {
             trust_proxy: a.trust_proxy,
             allow_private_webhooks: a.allow_private_webhooks,
             server_name: a.server_name,
+            update_check: a.update_check,
         })
     }
 

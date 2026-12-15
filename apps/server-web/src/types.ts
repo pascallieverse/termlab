@@ -126,6 +126,18 @@ export type MachineSystem = {
     sessions: SessionShare[] | null;
 };
 
+/** This server's version and the latest Termlab release (the server looks every six hours). */
+export type Updates = {
+    current: string;
+    /** False when the server was started with TERMLAB_UPDATE_CHECK=false. */
+    enabled: boolean;
+    latest: { version: string; url: string; published_at: string | null; checked_at: string } | null;
+    /** The latest release is newer than this server. */
+    available: boolean;
+    install: 'docker' | 'binary';
+    arch: string;
+};
+
 /** A project's notes, as the machine last reported them. */
 export type ProjectNotes = {
     machine_id: number;

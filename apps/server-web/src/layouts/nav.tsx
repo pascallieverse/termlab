@@ -90,6 +90,18 @@ export function ConnectionBadge() {
     );
 }
 
+/** "Update available": a newer Termlab Server is out. Opens Settings › About, which says how. */
+export function UpdateBadge() {
+    const updates = useLive().updates;
+    if (!updates?.available || !updates.latest) return null;
+
+    return (
+        <Link to="/settings/about" className="hchip amber no-underline" title={`Termlab Server ${updates.latest.version} is out; this one is ${updates.current}`}>
+            Update available
+        </Link>
+    );
+}
+
 /**
  * The desktop app's header: the logo, then what the page puts there, then the connection
  * and the settings button. On phones the bottom bar takes over.
@@ -103,6 +115,7 @@ export function TopBar({ children }: { children?: ReactNode }) {
             <Logo />
             {children}
             <div className="ml-auto flex items-center gap-2 max-md:hidden">
+                <UpdateBadge />
                 <ConnectionBadge />
                 <Link
                     to={inSettings ? '/remote' : '/settings'}

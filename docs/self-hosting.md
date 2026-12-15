@@ -264,6 +264,11 @@ Every setting is a flag or an environment variable.
   `vapid.key`, the key for phone notifications. With Docker, that's the `termlab-data`
   volume. To copy the database while the server runs, use
   `sqlite3 termlab-server.sqlite ".backup backup.sqlite"`.
+- **Knowing when:** the server looks at the latest release on GitHub when it starts and every
+  six hours. When a newer one is out, the web UI says *Update available*, and Settings › About
+  shows the commands for this install; it also marks paired computers on an older Termlab.
+  Nothing is downloaded or installed by the server. Start it with `TERMLAB_UPDATE_CHECK=false`
+  (or `--update-check false`) to turn the look-up off.
 - **Upgrade with Docker:** `docker pull ghcr.io/pascallieverse/termlab-server:latest`, then
   recreate the container with the same volume.
 - **Upgrade the binary:** download the new one over the old one, then
