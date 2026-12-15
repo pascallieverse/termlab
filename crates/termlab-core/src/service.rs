@@ -1883,6 +1883,7 @@ impl Termlab {
             .unwrap_or_default();
         let usage = self.read_usage(&rec, &folder.path);
         let adapter = self.adapter(rec.agent)?;
+        let (can_resume, can_fork) = self.abilities(&rec);
         let resume_command = rec.agent_session_id.as_deref().and_then(|asid| {
             let lr = self
                 .launch_request(
@@ -1905,12 +1906,21 @@ impl Termlab {
             context_percent: usage.as_ref().and_then(Usage::context_percent),
             usage,
             resume_command,
-            can_fork: adapter.can_fork() && rec.agent_session_id.is_some(),
-            // A terminal "resumes" as a fresh shell in the same session.
-            can_resume: (adapter.can_resume() && rec.agent_session_id.is_some())
-                || rec.agent == AgentId::Shell,
+            can_fork,
+            can_resume,
             cwd: folder.path,
         })
+    }
+
+    /// Whether a session can be resumed (or restarted on its conversation) and forked.
+    pub fn abilities(&self, rec: &SessionRecord) -> (bool, bool) {
+        let known = rec.agent_session_id.is_some();
+        let (resume, fork) = self
+            .adapter(rec.agent)
+            .map(|a| (a.can_resume(), a.can_fork()))
+            .unwrap_or((false, false));
+        // A terminal "resumes" as a fresh shell in the same session.
+        ((resume && known) || rec.agent == AgentId::Shell, fork && known)
     }
 
     /// Unified diff since the session's start commit.

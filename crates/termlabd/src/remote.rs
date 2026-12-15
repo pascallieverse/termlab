@@ -855,6 +855,13 @@ impl Bridge {
                 "stop" => tl.stop(id).map_err(|e| e.to_string()),
                 "hold" => tl.set_on_hold(id, true).map_err(|e| e.to_string()),
                 "unhold" => tl.set_on_hold(id, false).map_err(|e| e.to_string()),
+                "rename" => match args["title"].as_str().map(str::trim) {
+                    Some(t) if !t.is_empty() => tl.set_title(id, t).map_err(|e| e.to_string()),
+                    _ => Err("no title".into()),
+                },
+                "restart" => restart_session(&tl, id),
+                "fork" => tl.fork(id, None).map(|_| ()).map_err(|e| e.to_string()),
+                "remove" => tl.delete_session(id).map_err(|e| e.to_string()),
                 other => Err(format!("unknown command {other}")),
             };
             match result {
@@ -928,6 +935,7 @@ impl Bridge {
             Vec::new()
         };
         let r = &v.record;
+        let (can_resume, can_fork) = self.tl.abilities(r);
         let title = if r.title.trim().is_empty() {
             r.agent.display_name().to_string()
         } else {
@@ -954,6 +962,10 @@ impl Bridge {
             "project": clip(&folder.name, 200),
             "folder_id": folder.id,
             "on_hold": r.on_hold,
+            // What its right-click menu offers in the browser.
+            "live": v.live,
+            "can_resume": can_resume,
+            "can_fork": can_fork,
             // Also the key for the project's notes.
             "directory": folder.path.to_string_lossy(),
             // The app's project order (drag to reorder) and session order (newest first).
@@ -1149,6 +1161,55 @@ impl Bridge {
             default_machine_name: self.default_name.clone(),
         }
     }
+}
+
+/// Resumes a finished session in place, or restarts a running one on its conversation, as
+/// the app's Restart does (`restartSession.ts`): waits for the old process to exit first.
+fn restart_session(tl: &Arc<Termlab>, id: SessionId) -> Result<(), String> {
+    let err = |e: termlab_core::CoreError| e.to_string();
+    let v = tl.session(id).map_err(err)?;
+    if !v.live {
+        return tl.restart(id, None).map(|_| ()).map_err(err);
+    }
+    let rec = &v.record;
+    if !tl.abilities(rec).0 || rec.agent_session_id.is_none() {
+        return Err("this session can't be resumed yet, so it wasn't stopped".into());
+    }
+    let tick = Duration::from_millis(100);
+    let ended = |tries: u32| {
+        for _ in 0..tries {
+            if !tl.is_live(id) {
+                return true;
+            }
+            std::thread::sleep(tick);
+        }
+        !tl.is_live(id)
+    };
+    // A background session the agent runs itself: the agent restarts it.
+    let attached = rec.origin == SessionOrigin::Attached;
+    if attached {
+        tl.respawn(id).map_err(err)?;
+        ended(30);
+    }
+    if tl.is_live(id) {
+        tl.stop(id).map_err(err)?;
+        if !ended(100) {
+            return Err("the session hasn't stopped yet".into());
+        }
+    }
+    if !attached {
+        return tl.restart(id, None).map(|_| ()).map_err(err);
+    }
+    // The restarted background session takes a moment to be listed as running again.
+    let mut last = String::new();
+    for _ in 0..15 {
+        match tl.restart(id, None) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = e.to_string(),
+        }
+        std::thread::sleep(tick);
+    }
+    Err(last)
 }
 
 // ---- terminal streaming ------------------------------------------------------------

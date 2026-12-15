@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { PushToggle } from '@/components/push-toggle';
 import { Monogram } from '@/components/el/agent';
 import { ApprovalActions } from '@/components/el/approval-actions';
@@ -8,6 +8,7 @@ import { Segmented } from '@/components/el/segmented';
 import { StatusDot, StatusPill, StatusText } from '@/components/el/status';
 import { NewSessionDialog } from '@/components/remote/new-session-dialog';
 import { SessionFocus } from '@/components/remote/session-focus';
+import { useSessionMenu } from '@/components/remote/session-menu';
 import { UsageChip } from '@/components/remote/usage-chip';
 import { useNarrow } from '@/components/remote/use-narrow';
 import { BottomNav, Icon, TopBar } from '@/layouts/nav';
@@ -105,7 +106,8 @@ export default function Remote() {
     const [newSession, setNewSession] = useState<{ machineId: number; folderId?: number } | 'open' | null>(null);
     const startNew = (at?: { machineId: number; folderId?: number }) => setNewSession(at ?? 'open');
 
-    const shared: Shared = { live, sessions: onMachine, machines: live.machines, machineId, setMachineId, open, online, startNew };
+    const menu = useSessionMenu(open);
+    const shared: Shared = { live, sessions: onMachine, machines: live.machines, machineId, setMachineId, open, online, startNew, menu: menu.onContextMenu };
     const dialog = (
         <NewSessionDialog
             open={newSession !== null}
@@ -136,6 +138,7 @@ export default function Remote() {
             <>
                 {view === 'focus' && focus ? <div className="flex min-h-dvh flex-col bg-bg text-sm text-ink">{focus}</div> : <PhoneLayout {...shared} />}
                 {dialog}
+                {menu.element}
             </>
         );
     }
@@ -143,6 +146,7 @@ export default function Remote() {
     return (
         <>
         {dialog}
+        {menu.element}
         <DesktopLayout
             {...shared}
             visible={visible}
@@ -170,6 +174,8 @@ type Shared = {
     online: (s: RemoteSession) => boolean;
     /** Opens the New session dialog, optionally on a machine's project. */
     startNew: (at?: { machineId: number; folderId?: number }) => void;
+    /** A session's right-click menu. */
+    menu: (s: RemoteSession) => (e: ReactMouseEvent) => void;
 };
 
 /**
@@ -315,6 +321,7 @@ function DesktopLayout({
     open,
     online,
     startNew,
+    menu,
     visible,
     filter,
     setFilter,
@@ -533,6 +540,7 @@ function DesktopLayout({
                                                         key={s.id}
                                                         type="button"
                                                         onClick={() => open(s)}
+                                                        onContextMenu={menu(s)}
                                                         aria-current={isCur ? 'true' : undefined}
                                                         className={cn('session-row', isCur && 'is-selected')}
                                                     >
@@ -596,7 +604,7 @@ function DesktopLayout({
                                         </div>
                                         <div className="tiles">
                                             {list.map((s) => (
-                                                <Tile key={s.id} session={s} online={online(s)} showMachine={manyMachines} live={live} open={open} />
+                                                <Tile key={s.id} session={s} online={online(s)} showMachine={manyMachines} live={live} open={open} onMenu={menu(s)} />
                                             ))}
                                         </div>
                                     </section>
@@ -616,12 +624,14 @@ function Tile({
     showMachine,
     live,
     open,
+    onMenu,
 }: {
     session: RemoteSession;
     online: boolean;
     showMachine: boolean;
     live: Shared['live'];
     open: (s: RemoteSession) => void;
+    onMenu: (e: ReactMouseEvent) => void;
 }) {
     const hot = needsAttention(s);
     // As in Focus: an approval Termlab couldn't read the options of still takes an answer.
@@ -630,7 +640,7 @@ function Tile({
     const pending = live.pending[s.id];
 
     return (
-        <article className="tile" style={{ borderColor: hot ? STATUS[s.status].color + '88' : undefined }}>
+        <article className="tile" style={{ borderColor: hot ? STATUS[s.status].color + '88' : undefined }} onContextMenu={onMenu}>
             <div className="tile-head">
                 <Monogram agent={s.agent} size={32} />
                 <button type="button" className="tile-title" disabled={!online} onClick={() => open(s)}>
@@ -671,7 +681,7 @@ function Tile({
     );
 }
 
-function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, online, startNew }: Shared) {
+function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, online, startNew, menu }: Shared) {
     const [tab, setTab] = useState<'queue' | 'all'>('queue');
     const queue = sessions.filter((s) => !s.on_hold && s.status === 'needs_you');
     const canStart = machines.some((m) => m.online && (live.projects[m.id]?.projects.length ?? 0) > 0);
@@ -752,7 +762,7 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
                                         <span className="text-xs text-faint">{list.length}</span>
                                     </div>
                                     {list.map((s) => (
-                                        <button key={s.id} type="button" onClick={() => open(s)} className="session-row min-h-[52px]">
+                                        <button key={s.id} type="button" onClick={() => open(s)} onContextMenu={menu(s)} className="session-row min-h-[52px]">
                                             <Monogram agent={s.agent} size={28} />
                                             <span className="row-text">
                                                 <span className="row-title text-sm">{s.title}</span>

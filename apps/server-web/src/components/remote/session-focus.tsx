@@ -193,7 +193,8 @@ export function SessionFocus({
 
                 <div className="flex min-h-0 flex-1 flex-col bg-term">
                     {online ? (
-                        <LiveTerminal sessionId={session.id} preview={session.preview} interactive canResize={canResize} />
+                        // A new key when it starts or stops: a resumed session is a new stream to watch.
+                        <LiveTerminal key={`${session.id}:${session.live ?? ''}`} sessionId={session.id} preview={session.preview} interactive canResize={canResize} />
                     ) : (
                         // No terminal while the computer can't be reached: it opens again when it reconnects.
                         <div role="status" className="grid flex-1 place-items-center p-6 text-center">

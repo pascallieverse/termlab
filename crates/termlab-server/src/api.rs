@@ -29,6 +29,10 @@ pub fn routes() -> Router<AppRef> {
         .route("/api/sessions/{id}/stop", post(stop))
         .route("/api/sessions/{id}/hold", post(hold))
         .route("/api/sessions/{id}/unhold", post(unhold))
+        .route("/api/sessions/{id}/rename", post(rename))
+        .route("/api/sessions/{id}/restart", post(restart))
+        .route("/api/sessions/{id}/fork", post(fork))
+        .route("/api/sessions/{id}/remove", post(remove))
         .route("/api/machines/{id}/sessions", post(start_session))
         .route("/api/machines/{id}/projects/move", post(move_project))
         .route("/api/machines", get(machines))
@@ -373,6 +377,58 @@ async fn unhold(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     command(&app, &owner, &id, "unhold", json!({}), None)
+}
+
+#[derive(Deserialize)]
+struct RenameSession {
+    title: String,
+}
+
+async fn rename(
+    State(app): State<AppRef>,
+    owner: Owner,
+    Path(id): Path<String>,
+    Json(b): Json<RenameSession>,
+) -> ApiResult<Response> {
+    let title = b.title.trim();
+    if title.is_empty() || title.chars().count() > 300 {
+        return Err(ApiError::bad("Type a name (up to 300 characters)."));
+    }
+    let detail = Some(format!("to “{title}”"));
+    command(
+        &app,
+        &owner,
+        &id,
+        "rename",
+        json!({ "title": title }),
+        detail,
+    )
+}
+
+/// Resumes a finished session, or restarts a running one on its conversation.
+async fn restart(
+    State(app): State<AppRef>,
+    owner: Owner,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    command(&app, &owner, &id, "restart", json!({}), None)
+}
+
+async fn fork(
+    State(app): State<AppRef>,
+    owner: Owner,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    command(&app, &owner, &id, "fork", json!({}), None)
+}
+
+/// Removes it from Termlab, stopping it first if it runs.
+async fn remove(
+    State(app): State<AppRef>,
+    owner: Owner,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    command(&app, &owner, &id, "remove", json!({}), None)
 }
 
 #[derive(Deserialize)]

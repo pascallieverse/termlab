@@ -17,6 +17,8 @@ function session(id: string, over: Partial<RemoteSession>): RemoteSession {
         id, machine_id: 1, machine: 'studio-mac', project: 'api-server', title: 'Session', agent: 'claude', model: 'Opus',
         branch: 'main', status: 'running', approval: null, preview: ['$ npm test', 'PASS test/auth.spec.ts'], tokens: 61000,
         context_pct: 28, changed_files: [], status_changed_at: ago(120), updated_at: now(), ...over,
+        // Termlab 0.2.30+ on studio-mac: the right-click menu's actions.
+        ...((over.machine_id ?? 1) === 1 ? { live: !['done', 'error'].includes(over.status ?? 'running'), can_resume: true, can_fork: over.agent !== 'antigravity' } : {}),
     };
 }
 
@@ -113,7 +115,7 @@ export function installMock(mode: string): void {
         }
         if (path === '/api/overview') return json({
                 machines,
-                sessions: sessions.map((s, i) => ({ ...s, directory: `/Users/me/Code/${s.project}`, project_order: i, created_at: Date.now() - i * 60_000, on_hold: s.id === 'a3' })),
+                sessions: sessions.map((s, i) => ({ ...s, directory: `/Users/me/Code/${s.project}`, project_order: i, created_at: Date.now() - i * 60_000, on_hold: s.on_hold ?? s.id === 'a3' })),
                 notes: [{ machine_id: 1, path: '/Users/me/Code/api-server', text: '- Deploy with ./deploy.sh\n- Staging DB resets nightly', updated_at: Date.now() }],
                 projects: [
                     { machine_id: 1, projects: [...new Set(sessions.filter((x) => x.machine_id === 1).map((x) => x.project)), 'mobile-app', 'marketing-site'].map((name, i) => ({ id: i + 1, name, path: `/Users/me/Code/${name}`, order: i })), agents: [{ agent: 'claude', name: 'Claude Code', model_flag: true, models: ['opus', 'sonnet'] }, { agent: 'codex', name: 'Codex', model_flag: true, models: [] }, { agent: 'shell', name: 'Terminal', model_flag: false, models: [] }] },
@@ -124,9 +126,28 @@ export function installMock(mode: string): void {
                 ] }],
             });
         if (path.startsWith('/api/sessions/')) {
-            const id = path.split('/')[3];
-            sessions = sessions.map((s) => (s.id === id ? { ...s, status: 'running', approval: null } : s));
-            setTimeout(() => MockSocket.current?.emit({ type: 'session.updated', session: sessions.find((s) => s.id === id) }), 600);
+            const [, , , id, action] = path.split('/');
+            const emit = (msg: unknown) => setTimeout(() => MockSocket.current?.emit(msg), 600);
+            if (action === 'remove') {
+                sessions = sessions.filter((s) => s.id !== id);
+                emit({ type: 'session.removed', id });
+                return json({ command_id: 'c1' }, 202);
+            }
+            if (action === 'fork') {
+                const from = sessions.find((s) => s.id === id)!;
+                const fork = { ...from, id: `${id}-fork-${Date.now()}`, title: `Fork: ${from.title}`, status: 'running' as const, live: true, approval: null };
+                sessions = [...sessions, fork];
+                emit({ type: 'session.updated', session: fork });
+                return json({ command_id: 'c1' }, 202);
+            }
+            const change: Partial<RemoteSession> =
+                action === 'rename' ? { title: (body as { title: string }).title }
+                : action === 'hold' ? { on_hold: true }
+                : action === 'unhold' ? { on_hold: false }
+                : action === 'stop' ? { status: 'done', live: false, approval: null }
+                : { status: 'running', live: true, approval: null };
+            sessions = sessions.map((s) => (s.id === id ? { ...s, ...change } : s));
+            emit({ type: 'session.updated', session: sessions.find((s) => s.id === id) });
             return json({ command_id: 'c1' }, 202);
         }
         if (path === '/api/pairing-codes') return json({ code: 'K7QX-2MPD', expires_at: new Date(Date.now() + 600_000).toISOString() });
@@ -209,10 +230,18 @@ class MockSocket {
 
     constructor() {
         MockSocket.current = this;
+        const w = window as unknown as { mockSockets?: number; mockSilent?: boolean };
+        w.mockSockets = (w.mockSockets ?? 0) + 1;
         setTimeout(() => {
             this.readyState = 1;
             this.onopen?.();
         }, 100);
+        // As the server: a heartbeat every 20 s. `mockSilent` imitates a connection that died
+        // without closing (a sleeping laptop).
+        const beat = window.setInterval(() => {
+            if (MockSocket.current !== this) return window.clearInterval(beat);
+            if (!w.mockSilent) this.emit({ type: 'heartbeat' });
+        }, 20_000);
     }
 
     emit(msg: unknown) {

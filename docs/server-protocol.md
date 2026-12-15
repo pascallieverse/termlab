@@ -32,6 +32,9 @@ type SessionView = {
   created_at?: number | null;    // when the session started, ms (0.2.9+); newest first
   folder_id?: number | null;     // the project folder's id on the machine (0.2.9+)
   on_hold?: boolean;             // held in Termlab; listed under On hold only (0.2.9+)
+  live?: boolean | null;         // its process runs (0.2.30+; its presence means the machine
+  can_resume?: boolean | null;   //   takes rename, restart, fork and remove)
+  can_fork?: boolean | null;
   title: string;
   agent: string;            // claude | codex | vibe | antigravity | opencode | gemini | copilot | cursor | amp | qwen | droid | goose | crush | aider | shell
   model: string | null;
@@ -149,6 +152,10 @@ unless the public URL is plain http). Every request other than GET must send the
 | `POST /api/sessions/{id}/stop` | 202 / 409 |
 | `POST /api/sessions/{id}/hold` | 202 / 409 |
 | `POST /api/sessions/{id}/unhold` | 202 / 409 |
+| `POST /api/sessions/{id}/rename { title }` | 202 / 422 (blank or over 300 characters) / 409 |
+| `POST /api/sessions/{id}/restart` | 202 / 409. Resumes a finished session in place, or stops a running one and resumes its conversation. |
+| `POST /api/sessions/{id}/fork` | 202 / 409. A new session on a branch of this one's conversation; it arrives as `session.updated`. |
+| `POST /api/sessions/{id}/remove` | 202 / 409. Removes it from Termlab (stopping it first if it runs); `session.removed` follows. |
 | `POST /api/machines/{id}/sessions { request_id, folder_id, agent, permission, model?, message? }` | 202 / 422 (unknown project or agent) / 409 (offline). Audited. The result comes as `session.start_result`. `permission`: `ask_first`, `auto_edit` or `full_auto`. |
 | `POST /api/machines/{id}/projects/move { folder_id, before }` | 202 / 404 / 409. Puts the project before `before` (null: last), in Termlab's sidebar too. |
 | `POST /api/machines/{id}/screen { totp_code? }` | 202 `{ sid }`: a screen session (see "Screen sessions"). 428 `{message}` when an authenticator code is needed (none given in the last 10 minutes by this web session), 422 for a wrong code, 429 after 5 failures, 409 when the machine is offline, its Termlab can't share its screen, or sharing is off there. |
@@ -271,6 +278,8 @@ Server → browser:
   A snapshot resets the terminal: resize to `cols`×`rows` (when given), clear, then write.
 - `{ "type": "watch", "id": "…", "live": true|false }`. Whether the machine is streaming
   that terminal now.
+- `{ "type": "heartbeat" }` every 20 s. A page that heard one and then nothing for 50 s
+  reconnects (and reloads `/api/overview`): its connection died without closing.
 
 Browser → server:
 - `{ "type": "watch", "id": "…", "on": true|false }`: open or close a terminal view.
@@ -376,7 +385,8 @@ Machine → server:
 - `{ "type": "output", "id": "…", "data": "<base64>", "snapshot": bool, "cols": n|null, "rows": n|null }`
 
 Server → machine:
-- `{ "type": "command", "id": "<uuid>", "command": "answer" | "message" | "stop" | "hold" | "unhold", "session_id": "…", "data": { "choice"?: ApprovalChoice, "text"?: string } }`
+- `{ "type": "command", "id": "<uuid>", "command": "answer" | "message" | "stop" | "hold" | "unhold" | "rename" | "restart" | "fork" | "remove", "session_id": "…", "data": { "choice"?: ApprovalChoice, "text"?: string, "title"?: string } }`.
+  `rename`, `restart`, `fork` and `remove` need Termlab 0.2.30+ (sessions that carry `live`).
 - `{ "type": "watch", "id": "…", "on": bool }`: start streaming (snapshot first) or stop.
 - `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes from a viewer.
 - `{ "type": "resize", "id": "…", "cols": n, "rows": n }` / `{ …, "release": true }`: a viewer's

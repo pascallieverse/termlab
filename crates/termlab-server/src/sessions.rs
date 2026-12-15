@@ -48,6 +48,11 @@ pub struct SessionIn {
     /// Put on hold in Termlab (its On hold tab).
     #[serde(default)]
     pub on_hold: bool,
+    /// Its process runs; whether it can be resumed and forked (Termlab 0.2.30+; their
+    /// presence means the machine takes rename, restart, fork and remove).
+    pub live: Option<bool>,
+    pub can_resume: Option<bool>,
+    pub can_fork: Option<bool>,
     /// When the session started (ms since the epoch); the sidebar lists newest first.
     pub created_at: Option<i64>,
     pub title: String,
@@ -103,6 +108,9 @@ impl SessionIn {
                 "project_order": self.project_order,
                 "folder_id": self.folder_id,
                 "on_hold": self.on_hold,
+                "live": self.live,
+                "can_resume": self.can_resume,
+                "can_fork": self.can_fork,
                 "created_at": self.created_at,
                 "title": clip(&self.title, 300),
                 "agent": clip(&self.agent, 40),

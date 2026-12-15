@@ -30,9 +30,15 @@ type ServerMessage =
     | ({ type: 'projects.updated' } & MachineProjects)
     | { type: 'session.start_result'; machine_id: number; request_id: string | null; id: string | null; error: string | null }
     | { type: 'output'; id: string; data: string; snapshot: boolean; cols: number | null; rows: number | null }
-    | { type: 'watch'; id: string; live: boolean };
+    | { type: 'watch'; id: string; live: boolean }
+    | { type: 'heartbeat' };
 
-export type SessionAction = 'answer' | 'message' | 'stop' | 'hold' | 'unhold';
+/** A server that sends heartbeats (every 20 s) and then nothing for this long is gone. */
+const SILENT_MS = 50_000;
+/** Back after this long hidden (a sleep, another tab): fetch everything again. */
+const AWAY_MS = 30_000;
+
+export type SessionAction = 'answer' | 'message' | 'stop' | 'hold' | 'unhold' | 'rename' | 'restart' | 'fork' | 'remove';
 
 type Live = {
     connection: Connection;
@@ -131,6 +137,77 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
         let closed = false;
         let attempt = 0;
         let timer: number | undefined;
+        /** When the socket last heard anything, and whether this server sends heartbeats. */
+        let heardAt = Date.now();
+        let beats = false;
+        let hiddenAt: number | null = null;
+
+        const lost = (ws: WebSocket) => {
+            if (socket.current === ws) {
+                socket.current = null;
+            }
+            if (closed) {
+                return;
+            }
+            attempt += 1;
+            setConnection('reconnecting');
+            // A refused upgrade can mean the session ended: ask the server.
+            void api
+                .get<{ signed_in: boolean }>('/api/state')
+                .then((s) => {
+                    if (!s.signed_in) {
+                        closed = true;
+                        onSignedOut();
+                    }
+                })
+                .catch(() => {});
+            const delay = Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5));
+            window.clearTimeout(timer);
+            timer = window.setTimeout(connect, delay);
+        };
+
+        /** A socket that died without closing (the computer slept, the network changed): it
+         *  can stay "open" for hours while nothing arrives. Give up on it and connect again. */
+        const drop = (ws: WebSocket) => {
+            ws.onclose = null;
+            ws.onmessage = null;
+            ws.close();
+            lost(ws);
+        };
+        const stale = () => beats && Date.now() - heardAt > SILENT_MS;
+        const check = () => {
+            const ws = socket.current;
+            if (ws && ws.readyState === WebSocket.OPEN && stale()) {
+                drop(ws);
+            }
+        };
+        /** Back from a sleep or another tab: a dead socket reconnects; a live one catches up. */
+        const wake = () => {
+            const ws = socket.current;
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                return;
+            }
+            if (stale()) {
+                drop(ws);
+            } else {
+                void reload();
+            }
+        };
+        const onVisible = () => {
+            if (document.visibilityState === 'hidden') {
+                hiddenAt = Date.now();
+                return;
+            }
+            if (hiddenAt !== null && Date.now() - hiddenAt > AWAY_MS) {
+                wake();
+            } else {
+                check();
+            }
+            hiddenAt = null;
+        };
+        const watchdog = window.setInterval(check, 5_000);
+        document.addEventListener('visibilitychange', onVisible);
+        window.addEventListener('online', wake);
 
         const connect = () => {
             setConnection(attempt === 0 ? 'connecting' : 'reconnecting');
@@ -139,6 +216,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
 
             ws.onopen = () => {
                 attempt = 0;
+                heardAt = Date.now();
                 setConnection('connected');
                 // Catch up on anything missed while disconnected, and reopen terminal views.
                 void reload();
@@ -148,6 +226,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
             };
 
             ws.onmessage = (event) => {
+                heardAt = Date.now();
                 let msg: ServerMessage;
                 try {
                     msg = JSON.parse(String(event.data)) as ServerMessage;
@@ -156,6 +235,9 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                 }
 
                 switch (msg.type) {
+                    case 'heartbeat':
+                        beats = true;
+                        break;
                     case 'session.updated': {
                         const next = msg.session;
                         setSessions((list) =>
@@ -177,6 +259,13 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                     }
                     case 'session.removed':
                         setSessions((list) => list.filter((s) => s.id !== msg.id));
+                        setPending((p) => {
+                            if (!(msg.id in p)) return p;
+                            const rest = { ...p };
+                            delete rest[msg.id];
+
+                            return rest;
+                        });
                         break;
                     case 'machine.updated': {
                         const next = msg.machine;
@@ -221,28 +310,7 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                 }
             };
 
-            ws.onclose = () => {
-                if (socket.current === ws) {
-                    socket.current = null;
-                }
-                if (closed) {
-                    return;
-                }
-                attempt += 1;
-                setConnection('reconnecting');
-                // A refused upgrade can mean the session ended: ask the server.
-                void api
-                    .get<{ signed_in: boolean }>('/api/state')
-                    .then((s) => {
-                        if (!s.signed_in) {
-                            closed = true;
-                            onSignedOut();
-                        }
-                    })
-                    .catch(() => {});
-                const delay = Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5));
-                timer = window.setTimeout(connect, delay);
-            };
+            ws.onclose = () => lost(ws);
         };
 
         connect();
@@ -250,6 +318,9 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
         return () => {
             closed = true;
             window.clearTimeout(timer);
+            window.clearInterval(watchdog);
+            document.removeEventListener('visibilitychange', onVisible);
+            window.removeEventListener('online', wake);
             socket.current?.close();
             socket.current = null;
         };
@@ -290,17 +361,23 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     const act = useCallback(
         async (session: RemoteSession, action: SessionAction, body: Record<string, unknown> = {}, label = 'Sent') => {
             setPending((p) => ({ ...p, [session.id]: label }));
-            try {
-                await api.post(`/api/sessions/${encodeURIComponent(session.id)}/${action}`, body);
-
-                return true;
-            } catch (e) {
+            const clear = () =>
                 setPending((p) => {
+                    if (p[session.id] !== label) return p;
                     const rest = { ...p };
                     delete rest[session.id];
 
                     return rest;
                 });
+            try {
+                await api.post(`/api/sessions/${encodeURIComponent(session.id)}/${action}`, body);
+                // A fork changes another session, and a restart can fail on the machine without
+                // a word: don't show them in flight forever.
+                if (action === 'fork' || action === 'restart') window.setTimeout(clear, 8000);
+
+                return true;
+            } catch (e) {
+                clear();
                 toast.error(errorMessage(e, 'Could not reach the server.'));
 
                 return false;

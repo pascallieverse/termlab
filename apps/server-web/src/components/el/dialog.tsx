@@ -35,9 +35,10 @@ export function Dialog({
             return;
         }
         const before = document.activeElement as HTMLElement | null;
-        const first = box.current?.querySelector<HTMLElement>(
-            'input, button, [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-        );
+        // `data-autofocus` picks the field to start in; else the first control (often Close).
+        const first =
+            box.current?.querySelector<HTMLElement>('[data-autofocus]') ??
+            box.current?.querySelector<HTMLElement>('input, button, [href], select, textarea, [tabindex]:not([tabindex="-1"])');
         (first ?? box.current)?.focus();
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {

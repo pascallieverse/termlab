@@ -493,6 +493,9 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
             _ = ping.tick() => {
                 if heard.elapsed() > DEAD_AFTER { break }
                 if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break }
+                // Pages can't see pings: this tells them the connection is alive, so one that
+                // went quiet (a sleep, a network change) reconnects instead of going stale.
+                if sink.send(Message::Text(r#"{"type":"heartbeat"}"#.into())).await.is_err() { break }
             }
         }
     }

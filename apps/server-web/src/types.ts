@@ -27,6 +27,11 @@ export type RemoteSession = {
     folder_id?: number | null;
     /** Put on hold in Termlab: listed under On hold only (0.2.9+). */
     on_hold?: boolean;
+    /** Its process runs (Termlab 0.2.30+). Present: the machine takes rename, restart, fork and remove. */
+    live?: boolean | null;
+    /** It can be resumed (or restarted on its conversation), and forked (0.2.30+). */
+    can_resume?: boolean | null;
+    can_fork?: boolean | null;
     title: string;
     agent: string;
     model: string | null;
