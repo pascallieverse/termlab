@@ -13,6 +13,7 @@ import type { AuditEntry, DeviceSession, TotpEnrolment } from '@/types';
 import { MachinesSection } from './Machines';
 import { AboutSection } from './settings/About';
 import { AppearanceSection } from './settings/Appearance';
+import { IncomingWebhooks } from './IncomingWebhooks';
 import { WebhooksSection } from './Webhooks';
 
 const inputClass = 'min-h-11 w-full rounded-[9px] border border-line-strong bg-bg px-3 text-ink';
@@ -50,6 +51,7 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement> & { label: str
 const SECTIONS = [
     { id: 'machines', label: 'Machines', icon: 'machines', desc: 'Computers running Termlab that are linked to this server.' },
     { id: 'webhooks', label: 'Webhooks', icon: 'webhooks', desc: 'Start sessions from incoming requests, and send requests when sessions change.' },
+    { id: 'schedules', label: 'Schedules', icon: 'clock', desc: 'Start sessions at set times: a nightly dependency update, a summary every Monday.' },
     { id: 'notifications', label: 'Notifications', icon: 'bell', desc: 'A notification on your phone or computer when a session needs you or fails.' },
     { id: 'appearance', label: 'Appearance', icon: 'palette', desc: 'The theme of this page and its terminals, and the terminal text, in this browser.' },
     { id: 'account', label: 'Account', icon: 'account', desc: 'Password, authenticator app and the devices signed in.' },
@@ -65,6 +67,8 @@ function SectionBody({ id }: { id: SectionId }) {
             return <MachinesSection />;
         case 'webhooks':
             return <WebhooksSection />;
+        case 'schedules':
+            return <IncomingWebhooks kind="schedule" />;
         case 'notifications':
             return <NotificationsSection />;
         case 'appearance':
@@ -407,6 +411,9 @@ const ACTION_LABEL: Record<string, string> = {
     'incoming.updated': 'Changed an incoming webhook',
     'incoming.deleted': 'Deleted an incoming webhook',
     'incoming.url_rolled': 'Made a new incoming webhook URL',
+    'schedule.created': 'Added a schedule',
+    'schedule.updated': 'Changed a schedule',
+    'schedule.deleted': 'Deleted a schedule',
     'push.device_added': 'Turned on notifications for a device',
 };
 

@@ -1,6 +1,7 @@
 //! `termlab-server`: your own server for Termlab. It gives you remote access to the
 //! sessions on your Termlab computers from a browser or phone, sends signed webhooks
-//! when they change, and starts sessions when an incoming webhook is called. One owner,
+//! when they change, and starts sessions when an incoming webhook is called or a
+//! schedule's time comes. One owner,
 //! one SQLite file, no third-party service in between.
 //!
 //! See docs/self-hosting.md (running it) and docs/server-protocol.md (the API).
@@ -12,6 +13,7 @@ mod db;
 mod hub;
 mod incoming;
 mod notify;
+mod schedule;
 mod screen;
 mod sessions;
 mod updates;
@@ -164,6 +166,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .with_context(|| format!("listening on {listen}"))?;
     tracing::info!(%listen, public_url = %app.cfg.public_url, "termlab-server started");
     updates::spawn(app.clone());
+    schedule::spawn(app.clone());
     // No Nagle: screen frames and their acknowledgements are small and latency-bound.
     let listener = axum::serve::ListenerExt::tap_io(listener, |tcp| {
         let _ = tcp.set_nodelay(true);

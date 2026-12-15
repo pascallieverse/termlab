@@ -28,7 +28,7 @@ use crate::adapter::PastSession;
 use crate::error::CoreError;
 use crate::model::{AgentId, ApprovalChoice, FolderId, PermissionPreset, SessionId, TermSize};
 use crate::pty::PtyEvent;
-use crate::remote::{PairRequest, RemoteControl};
+use crate::remote::{PairRequest, RemoteCall, RemoteControl};
 use crate::service::{CoreEvent, StartRequest, Termlab};
 use crate::transport::{self, Conn};
 
@@ -228,6 +228,10 @@ pub enum Request {
     },
     /// Unlinks this computer.
     RemoteUnpair,
+    /// A call to the linked server's API for this computer (see `remote::RemoteCall`).
+    RemoteCall {
+        call: RemoteCall,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,18 +435,23 @@ impl Server {
                 }
                 req @ (Request::RemoteStatus
                 | Request::RemotePair { .. }
-                | Request::RemoteUnpair) => {
+                | Request::RemoteUnpair
+                | Request::RemoteCall { .. }) => {
                     let remote = self.remote.get().cloned();
                     let tx = tx.clone();
                     tokio::spawn(async move {
                         let reply = match remote {
                             None => Err("Remote access isn't available in this build.".to_string()),
                             Some(r) => match req {
-                                Request::RemotePair { request } => r.pair(request).await,
-                                Request::RemoteUnpair => r.unpair().await,
-                                _ => Ok(r.status()),
-                            }
-                            .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
+                                Request::RemotePair { request } => {
+                                    r.pair(request).await.and_then(to_json)
+                                }
+                                Request::RemoteUnpair => r.unpair().await.and_then(to_json),
+                                Request::RemoteCall { call } => {
+                                    r.call(call).await.and_then(to_json)
+                                }
+                                _ => to_json(r.status()),
+                            },
                         };
                         let _ = tx.send(json_frame(&reply_msg(id, reply))).await;
                     });
@@ -488,6 +497,10 @@ impl Server {
         drop(tx);
         let _ = writer_task.await;
     }
+}
+
+fn to_json<T: Serialize>(v: T) -> Result<Value, String> {
+    serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
 fn reply_msg(id: u64, r: Result<Value, String>) -> ServerMsg {
@@ -584,7 +597,8 @@ pub fn dispatch(tl: &Arc<Termlab>, req: Request) -> Result<Value, String> {
         | Shutdown { .. }
         | RemoteStatus
         | RemotePair { .. }
-        | RemoteUnpair => Err("handled by the connection".into()),
+        | RemoteUnpair
+        | RemoteCall { .. } => Err("handled by the connection".into()),
     }
 }
 

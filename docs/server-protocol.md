@@ -2,7 +2,7 @@
 
 `termlab-server` is a self-hosted server that gives one person remote access to their own
 Termlab computers (browser and phone), sends webhooks when sessions change, and starts
-sessions when an incoming webhook is called. Everything
+sessions when an incoming webhook is called or a schedule's time comes. Everything
 here is served by one binary (`crates/termlab-server`). The web UI (`apps/server-web`) is
 embedded in it and uses only the API below.
 
@@ -112,12 +112,22 @@ type IncomingHook = {
   agent: string; permission: "ask_first" | "auto_edit" | "full_auto"; model: string | null;
   title: string; message: string;   // templates, see "Incoming webhooks"
   notify: boolean; enabled: boolean; last_call_at: string | null;
-  url_hint: string;           // the URL's start; POST …/url for all of it
+  url_hint: string | null;    // the URL's start; POST …/url for all of it. null for a schedule
+  kind: "webhook" | "schedule";   // its URL starts it, or the server's clock does
+  preset: string;             // the web page's ready-made webhook it came from, or ""
+  filter_template: string;    // webhooks: "" or a template; see "Only when" below
+  filter_values: string;      // the values that start a session, separated by commas or lines
+  schedule: string;           // schedules: five cron fields, e.g. "0 9 * * 1-5"
+  timezone: string;           // schedules: an IANA name, e.g. "Europe/Amsterdam"
+  skip_busy: boolean;         // schedules: skip a run while its last session is running or needs_you
+  next_run_at: string | null; // schedules: the next run (UTC); null while turned off
+  next_runs: string[];        // schedules: the next 3 runs, with the schedule's own UTC offset
 };
 
 type IncomingCall = {
   id: number; ip: string | null; session_id: string | null; error: string | null; created_at: string;
-  status: "pending" | "started" | "failed" | "offline" | "disabled" | "no_answer";
+  status: "pending" | "started" | "failed" | "offline" | "disabled" | "no_answer" | "skipped" | "missed";
+  via: "url" | "schedule" | "manual";   // its URL was called, its time came, or Run now
 };
 
 type WebhookDelivery = {
@@ -209,18 +219,22 @@ A secret URL that starts a session when it's called.
 | Request | Answer |
 |---|---|
 | `GET /api/incoming` | `{ hooks: IncomingHook[], labels: { "<machine id>": { id, name, color }[] } }` |
-| `POST /api/incoming { name, machine_id, folder_id, agent, permission?, model?, title?, message?, notify?, enabled?, project_template?, label_ids?, labels_template?, create_labels? }` | 201 `IncomingHook`; 422 for an unknown computer, project or agent. `folder_id` 0: no fixed project (needs `project_template`). `message` defaults to `{{body}}`. |
-| `PATCH /api/incoming/{id} { …the same, all optional }` | `IncomingHook`. Fields left out stay. |
+| `POST /api/incoming { name, machine_id, folder_id, agent, permission?, model?, title?, message?, notify?, enabled?, project_template?, label_ids?, labels_template?, create_labels?, kind?, preset?, filter_template?, filter_values?, schedule?, timezone?, skip_busy? }` | 201 `IncomingHook`; 422 for an unknown computer, project or agent, or a schedule the server can't read. `folder_id` 0: no fixed project (needs `project_template`). `message` defaults to `{{body}}` for a webhook and is required for a schedule. `kind` defaults to `webhook`. |
+| `PATCH /api/incoming/{id} { …the same, all optional }` | `IncomingHook`. Fields left out stay; `kind` can't change. |
 | `DELETE /api/incoming/{id}` | 204 |
 | `POST /api/incoming/{id}/url` | `{ url }` |
 | `POST /api/incoming/{id}/roll` | `{ url }`: a new URL; the old one stops working. |
 | `POST /api/machines/{id}/labels { name, color }` | `{ label, labels }`: a label made on that computer (Termlab keeps labels), or the one it has with that name in any capitals. `color`: red, orange, yellow, green, cyan, blue, purple, pink or gray; names up to 32 characters. 409 offline, 422 refused, 504 when the computer doesn't answer within 8 s (Termlab before 0.2.14). |
 | `GET /api/incoming/{id}/calls` | `IncomingCall[]` (newest 50; 100 are kept). `no_answer`: still pending after 2 minutes. |
+| `POST /api/incoming/{id}/run` | Schedules only: 202 `{ request_id }`, its session started now (`via: "manual"`); the next run stays. Errors as for a call to a webhook's URL. |
+| `POST /api/schedules/preview { schedule, timezone }` | `{ next_runs }` (the next 5), or 422 saying what's wrong with it. |
 
 The URL is `<public url>/api/hooks/<token>`. It takes `POST` from anyone holding it (no
 cookie, no `X-Termlab-Request`; body up to 1 MB) and answers:
 
 - 202 `{ request_id }`: sent to the computer; the call log shows whether it started.
+- 200 `{ skipped: true, reason }`: the hook's filter says the call isn't for it (logged
+  as `skipped`). GitHub and GitLab count this as delivered.
 - 404 for an unknown URL, 403 when the hook is turned off, 422 when its project or agent
   is gone from the computer (or the request names no project that exists and there's no
   fallback), 409 when the computer is offline, 429 after 20 calls in a minute.
@@ -240,6 +254,28 @@ name or folder name in any capitals; otherwise the fixed project is the fallback
 `name`) or separated by commas or lines; at most 20, each cut to 32 characters. Termlab
 (0.2.14+) puts the hook's `label_ids` and the labels with those names on the new session,
 and makes missing ones (grey) when `create_labels` is set; older versions ignore labels.
+
+**Only when.** With a `filter_template`, a call starts a session only when the filled-in
+template, trimmed, is one of `filter_values` (separated by commas or lines, in any
+capitals). GitHub sends every event of a kind to one URL, so the web page's GitHub
+templates filter on `{{headers.x-github-event}}/{{body.action}}/…`, for example
+`issues/labeled/termlab`. Filtered calls don't count towards the rate limit.
+
+### Schedules
+
+A hook with `kind: "schedule"` has no URL: the server starts it at the times of its
+`schedule`, standard five-field cron (minute, hour, day of the month, month, day of the week;
+`*/n`, ranges, lists and names; `L`, `W` and `#` as well), in its `timezone`. Runs must be
+at least 5 minutes apart. Its `message` and `title` are sent as written (no templates), to
+its fixed project; `project_template`, `labels_template` and the filter are ignored.
+
+The server checks every 10 seconds. A run that finds the computer offline waits for it for
+up to 30 minutes, then is logged as `missed`; so is one the server wasn't running for.
+Missed runs aren't made up: the schedule goes on from the next time after now, and a
+schedule turned back on starts from now too. With `skip_busy`, a run is logged as `skipped`
+while the newest session the schedule started is `running` or `needs_you`. Runs are
+audited as `session.start` with no address, and appear in the call log with
+`via: "schedule"`.
 
 ### Account
 
@@ -363,6 +399,25 @@ Browser → machine:
 - `{ "type": "clipboard.set", "text" }` (up to 1 MB), `{ "type": "clipboard.get" }`.
 
 ## Machine API (termlabd)
+
+### Schedules and incoming webhooks: `/api/machine/triggers` (bearer token)
+
+Termlab's Settings › Schedules & webhooks manages the hooks that start sessions on that
+computer with its own token (termlabd makes the calls for the app). They are the same as
+the owner's `/api/incoming` calls and answer the same, but a computer only sees, changes,
+runs and deletes its own hooks (404 for any other), and whatever it creates or changes
+starts sessions on itself, whatever `machine_id` it sends. Changes are audited with the
+computer's name.
+
+| Request | Same as |
+|---|---|
+| `GET /api/machine/triggers` | `GET /api/incoming`, its own only |
+| `POST /api/machine/triggers` | `POST /api/incoming` |
+| `PATCH`, `DELETE /api/machine/triggers/{id}` | `/api/incoming/{id}` |
+| `POST /api/machine/triggers/{id}/url`, `…/roll`, `…/run`; `GET …/calls` | the same under `/api/incoming/{id}` |
+| `POST /api/machine/schedules/preview` | `POST /api/schedules/preview` |
+
+A server before 0.2.31 answers these with 404.
 
 ### Pairing
 

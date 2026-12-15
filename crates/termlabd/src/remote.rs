@@ -36,7 +36,10 @@ use termlab_core::model::{
     ApprovalChoice, Folder, FolderId, PromptKind, SessionId, SessionOrigin, SessionView, now_ms,
 };
 use termlab_core::pty::PtyEvent;
-use termlab_core::remote::{PairRequest, RemoteControl, RemoteFuture, RemoteState, RemoteStatus};
+use termlab_core::remote::{
+    self as remote_api, PairRequest, RemoteCall, RemoteControl, RemoteFuture, RemoteReply,
+    RemoteState, RemoteStatus,
+};
 use termlab_core::system::Readings;
 use termlab_core::{CoreEvent, DataDirs, StartRequest, Termlab, git, labels, notes, screen};
 use tokio::sync::{broadcast, mpsc};
@@ -1141,6 +1144,42 @@ impl Bridge {
     }
 }
 
+impl Bridge {
+    /// Settings › Schedules & webhooks: the app's call to the server, with this computer's
+    /// token. The server answers as it would a browser; its status goes back as is.
+    async fn do_call(self: Arc<Self>, call: RemoteCall) -> Result<RemoteReply, String> {
+        if !remote_api::call_allowed(&call.method, &call.path) {
+            return Err("Termlab doesn't make that call to the server.".into());
+        }
+        let cfg = self
+            .inner
+            .lock()
+            .expect("remote lock")
+            .paired
+            .clone()
+            .ok_or("This computer isn't linked to a Termlab server.")?;
+        let method = reqwest::Method::from_bytes(call.method.as_bytes())
+            .map_err(|_| "Unknown method.".to_string())?;
+        let mut req = self
+            .http
+            .request(method, format!("{}{}", cfg.server_url, call.path))
+            .bearer_auth(&cfg.token);
+        if let Some(body) = &call.body {
+            req = req.json(body);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach {}: {e}", cfg.server_url))?;
+        let status = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        Ok(RemoteReply {
+            status,
+            body: serde_json::from_str(&text).unwrap_or(Value::Null),
+        })
+    }
+}
+
 /// The bridge as the IPC server sees it.
 pub struct RemoteHandle(pub Arc<Bridge>);
 
@@ -1155,6 +1194,10 @@ impl RemoteControl for RemoteHandle {
 
     fn unpair(&self) -> RemoteFuture<RemoteStatus> {
         Box::pin(self.0.clone().do_unpair())
+    }
+
+    fn call(&self, call: RemoteCall) -> RemoteFuture<RemoteReply> {
+        Box::pin(self.0.clone().do_call(call))
     }
 
     fn keeps_alive(&self) -> bool {

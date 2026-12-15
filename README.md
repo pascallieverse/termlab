@@ -82,6 +82,11 @@ Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
   terminals from a browser or your phone, with push notifications, webhooks and screen
   sharing. Nothing goes through a third party. See
   [Termlab Server](#termlab-server-remote-access-from-your-phone).
+- **Schedules and webhooks.** With [Termlab Server](#termlab-server-remote-access-from-your-phone)
+  linked, **Settings › Schedules & webhooks** starts sessions here at set times (every weekday
+  at 09:00, or any cron expression) or when GitHub, CI or another service calls a URL, with
+  ready-made ones for labelled GitHub issues and failed GitHub Actions runs or GitLab
+  pipelines. They run on your server, so they keep working with Termlab closed.
 - **Plan usage.** Your Claude and Codex plan limits in the header, so you know how much of the
   week is left.
 - **System monitor.** CPU, memory and GPU use in the header. Click it for charts of the last
@@ -171,7 +176,13 @@ phone's home screen. Away from your desk you can:
   token, basic auth or your own headers.
 - **Start sessions from incoming webhooks.** Give GitHub, a CI pipeline or a form a secret
   URL, and each call starts an agent session with a message built from the request
-  (`{{body.issue.title}}`, `{{query.x}}`). It can also pick the project and labels.
+  (`{{body.issue.title}}`, `{{query.x}}`). It can also pick the project and labels, and
+  skip the calls that aren't for it. Ready-made ones start an agent when a GitHub issue gets
+  a label, a GitHub Actions run or GitLab pipeline fails, or a CI step calls it.
+- **Start sessions on a schedule.** Every weekday at 09:00, every hour, or any cron
+  expression, in your time zone: a nightly dependency update, a Monday summary of last
+  week's commits. A run waits up to half an hour for a computer that's offline, and skips
+  itself while the last one is still busy.
 
 **Private by design.** The server has one owner account, with a password and an
 authenticator app (TOTP). Each computer opens an outgoing websocket to it, so nothing has

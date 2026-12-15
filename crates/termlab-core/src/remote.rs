@@ -57,6 +57,44 @@ pub struct PairRequest {
     pub machine_name: String,
 }
 
+/// A request the app sends to the server through the bridge, which holds this computer's
+/// token: Settings › Schedules & webhooks manages the server's schedules and incoming
+/// webhooks for this computer. Only the paths [`call_allowed`] lets through.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCall {
+    pub method: String,
+    /// From the server's root, like `/api/machine/triggers/3/run`.
+    pub path: String,
+    #[serde(default)]
+    pub body: Option<serde_json::Value>,
+}
+
+/// The server's answer as it came: the app reads the status (an older server answers 404).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteReply {
+    pub status: u16,
+    pub body: serde_json::Value,
+}
+
+/// Whether the app may make this call: this computer's own schedules and incoming webhooks
+/// (the server keeps a computer to its own), nothing else its token could reach.
+pub fn call_allowed(method: &str, path: &str) -> bool {
+    let method_ok = matches!(method, "GET" | "POST" | "PATCH" | "DELETE");
+    let tail = path
+        .strip_prefix("/api/machine/triggers")
+        .filter(|t| t.is_empty() || t.starts_with('/'));
+    let path_ok = match tail {
+        Some(t) => {
+            t.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '/')
+                && !t.contains("//")
+        }
+        None => path == "/api/machine/schedules/preview",
+    };
+    method_ok && path_ok
+}
+
 pub type RemoteFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
 
 /// Implemented by `termlabd`'s bridge; the IPC server forwards the app's requests to it.
@@ -64,6 +102,8 @@ pub trait RemoteControl: Send + Sync {
     fn status(&self) -> RemoteStatus;
     fn pair(&self, request: PairRequest) -> RemoteFuture<RemoteStatus>;
     fn unpair(&self) -> RemoteFuture<RemoteStatus>;
+    /// Sends the app's call to the server with this computer's token.
+    fn call(&self, call: RemoteCall) -> RemoteFuture<RemoteReply>;
     /// Whether the bridge keeps the daemon alive (paired: phones expect the computer to
     /// stay reachable even with no sessions running).
     fn keeps_alive(&self) -> bool;
@@ -108,6 +148,34 @@ pub fn save_settings(dir: &std::path::Path, s: RemoteSettings) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_reaches_only_schedules_and_webhooks() {
+        for (m, p) in [
+            ("GET", "/api/machine/triggers"),
+            ("POST", "/api/machine/triggers"),
+            ("PATCH", "/api/machine/triggers/12"),
+            ("DELETE", "/api/machine/triggers/12"),
+            ("POST", "/api/machine/triggers/12/run"),
+            ("GET", "/api/machine/triggers/12/calls"),
+            ("POST", "/api/machine/schedules/preview"),
+        ] {
+            assert!(call_allowed(m, p), "{m} {p}");
+        }
+        for (m, p) in [
+            ("DELETE", "/api/machine"),
+            ("GET", "/api/machine/ws"),
+            ("GET", "/api/machine/triggersx"),
+            ("GET", "/api/machine/triggers/../../machines"),
+            ("GET", "/api/machine/triggers/1?x=y"),
+            ("GET", "/api/machine/triggers//x"),
+            ("GET", "/api/incoming"),
+            ("PUT", "/api/machine/triggers/1"),
+            ("GET", "https://evil.example/api/machine/triggers"),
+        ] {
+            assert!(!call_allowed(m, p), "{m} {p}");
+        }
+    }
 
     #[test]
     fn keep_awake_defaults_to_on_and_round_trips() {

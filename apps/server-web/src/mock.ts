@@ -54,6 +54,14 @@ let mockLabels = [
 
 /** An incoming webhook as the server answers it, from what the form sent. */
 function mockHook(h: Record<string, unknown>) {
+    const kind = (h.kind as string) === 'schedule' ? 'schedule' : 'webhook';
+    // Roughly tomorrow and the days after at 09:00: the mock doesn't read cron.
+    const runs = [1, 2, 3].map((d) => {
+        const t = new Date(Date.now() + d * 86_400_000);
+        t.setHours(9, 0, 0, 0);
+
+        return t.toISOString();
+    });
     const folderId = typeof h.folder_id === 'number' && h.folder_id > 0 ? h.folder_id : null;
     const project = folderId ? (PROJECT_NAMES[folderId - 1] ?? 'api-server') : null;
 
@@ -78,13 +86,24 @@ function mockHook(h: Record<string, unknown>) {
         notify: h.notify !== false,
         enabled: h.enabled !== false,
         last_call_at: (h.last_call_at as string | null) ?? null,
-        url_hint: `${location.origin}/api/hooks/th_x7Kq…`,
+        kind,
+        preset: (h.preset as string) ?? '',
+        filter_template: kind === 'webhook' ? ((h.filter_template as string) ?? '') : '',
+        filter_values: kind === 'webhook' ? ((h.filter_values as string) ?? '') : '',
+        schedule: kind === 'schedule' ? ((h.schedule as string) ?? '0 9 * * 1-5') : '',
+        timezone: kind === 'schedule' ? ((h.timezone as string) ?? 'Europe/Amsterdam') : '',
+        skip_busy: h.skip_busy !== false,
+        next_run_at: kind === 'schedule' && h.enabled !== false ? runs[0] : null,
+        next_runs: kind === 'schedule' ? runs : [],
+        url_hint: kind === 'webhook' ? `${location.origin}/api/hooks/th_x7Kq…` : null,
     };
 }
 
 let mockHooks = [
     mockHook({ id: 2, name: 'GitHub issues, any repo', folder_id: 0, project_template: '{{body.repository.name}}', agent: 'claude', permission: 'auto_edit', title: '#{{body.issue.number}} {{body.issue.title}}', message: 'Fix this issue:\n\n{{body.issue.body}}', label_ids: [3], labels_template: '{{body.labels}}', last_call_at: new Date(Date.now() - 300_000).toISOString() }),
     mockHook({ id: 1, name: 'Phone shortcut', folder_id: 3, agent: 'claude', permission: 'ask_first', message: '{{body}}', label_ids: [4], last_call_at: new Date(Date.now() - 86_400_000).toISOString() }),
+    mockHook({ id: 3, kind: 'schedule', name: 'Nightly dependency update', folder_id: 1, agent: 'codex', permission: 'auto_edit', schedule: '0 3 * * *', timezone: 'Europe/Amsterdam', message: 'Update the dependencies, run the tests, and open a pull request if they pass.', title: 'Dependency update' }),
+    mockHook({ id: 4, kind: 'schedule', name: 'Monday summary', folder_id: 2, agent: 'claude', permission: 'ask_first', schedule: '30 8 * * 1', timezone: 'Europe/Amsterdam', message: 'Summarize last week’s commits for the team.' }),
 ];
 
 export function installMock(mode: string): void {
@@ -186,12 +205,19 @@ export function installMock(mode: string): void {
             mockHooks = mockHooks.filter((h) => h.id !== Number(path.split('/')[3]));
             return json(null, 204);
         }
+        if (path === '/api/schedules/preview') {
+            const b = body as { schedule: string };
+            if (b.schedule.trim().split(/\s+/).length !== 5) return json({ message: 'A schedule has five parts: minute, hour, day of the month, month and day of the week (like 0 9 * * 1-5).' }, 422);
+            return json({ next_runs: mockHook({ kind: 'schedule' }).next_runs });
+        }
+        if (path.startsWith('/api/incoming/') && path.endsWith('/run')) return json({ request_id: 'hook-mock' }, 202);
         if (path.startsWith('/api/incoming/') && (path.endsWith('/url') || path.endsWith('/roll'))) return json({ url: `${location.origin}/api/hooks/th_x7KqP2mVn8sLwR4tYb6cZ1dF0gHj` });
         if (path.endsWith('/calls'))
             return json([
-                { id: 3, ip: '140.82.115.4', status: 'started', session_id: 'a1', error: null, created_at: ago(300) },
-                { id: 2, ip: '140.82.115.4', status: 'offline', session_id: null, error: 'studio-mac is offline.', created_at: ago(7200) },
-                { id: 1, ip: '86.88.1.2', status: 'failed', session_id: null, error: 'The project folder is gone.', created_at: ago(86400) },
+                { id: 4, ip: '140.82.115.4', via: 'url', status: 'skipped', session_id: null, error: 'Not for this webhook: the filter got “issues/edited”.', created_at: ago(120) },
+                { id: 3, ip: '140.82.115.4', via: 'url', status: 'started', session_id: 'a1', error: null, created_at: ago(300) },
+                { id: 2, ip: null, via: 'schedule', status: 'missed', session_id: null, error: 'Missed the run at Mon 15 Dec 03:00: studio-mac was offline.', created_at: ago(7200) },
+                { id: 1, ip: '86.88.1.2', via: 'manual', status: 'failed', session_id: null, error: 'The project folder is gone.', created_at: ago(86400) },
             ]);
         if (path.endsWith('/deliveries'))
             return json([

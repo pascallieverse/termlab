@@ -358,6 +358,12 @@ export interface RemoteStatus {
   defaultMachineName: string;
 }
 
+/** The linked server's answer to a `remoteCall`, as it came. */
+export interface RemoteReply {
+  status: number;
+  body: unknown;
+}
+
 export type RemoteSettings = {
   /** While linked, the computer doesn't fall asleep when idle. */
   keepAwake: boolean;
@@ -561,6 +567,10 @@ export const api = {
   remotePair: (serverUrl: string, code: string, machineName: string) =>
     call<RemoteStatus>("remotePair", { request: { serverUrl, code, machineName } }),
   remoteUnpair: () => call<RemoteStatus>("remoteUnpair"),
+  /** A call to the linked server for this computer's schedules and incoming webhooks; the
+   *  background service adds the computer's token and only allows those paths. */
+  remoteCall: (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) =>
+    call<RemoteReply>("remoteCall", { call: { method, path, body: body ?? null } }),
   updateCheck: () => invoke<UpdateCheck>("update_check"),
   updateInstall: () => invoke<null>("update_install"),
   openInTerminal: (cwd: string, command: string) =>

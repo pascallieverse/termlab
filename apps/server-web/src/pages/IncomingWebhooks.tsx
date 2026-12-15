@@ -11,7 +11,11 @@ import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useLive } from '@/live/LiveProvider';
 import { effectivePermission, type IncomingCall, type IncomingHook, type PermissionPreset, type SessionLabel } from '@/types';
+import { PRESETS, preset as findPreset, type HookPreset } from '@/shared/hook-presets';
+import { SchedulePicker, browserTimeZone, describeSchedule, formatRun, timeUntil } from './schedule-ui';
 import { Field, LabelChip, inputClass, labelHex, selectClass, useScrollIntoView } from './webhook-ui';
+
+type Kind = IncomingHook['kind'];
 
 const PERMISSIONS: { value: PermissionPreset; label: string; desc: string }[] = [
     { value: 'ask_first', label: 'Ask first', desc: 'You approve every edit and command, from here or the app.' },
@@ -23,6 +27,9 @@ const PERMISSIONS: { value: PermissionPreset; label: string; desc: string }[] = 
     },
 ];
 
+/** Full auto on a schedule has no URL to leak, but nobody watches it either. */
+const FULL_AUTO_SCHEDULED = 'No prompts: the agent edits and runs commands on its own, with nobody watching.';
+
 const PERMISSION_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.value, p.label])) as Record<PermissionPreset, string>;
 
 const CALL: Record<IncomingCall['status'], { label: string; tone: Tone }> = {
@@ -32,10 +39,33 @@ const CALL: Record<IncomingCall['status'], { label: string; tone: Tone }> = {
     offline: { label: 'Offline', tone: 'bad' },
     disabled: { label: 'Turned off', tone: 'off' },
     no_answer: { label: 'No answer', tone: 'bad' },
+    skipped: { label: 'Skipped', tone: 'off' },
+    missed: { label: 'Missed', tone: 'bad' },
 };
 
-/** Settings › Webhooks › Incoming: URLs that start sessions. */
-export function IncomingWebhooks() {
+const WORDS: Record<Kind, { one: string; add: string; title: string; added: string; deleteNote: string }> = {
+    webhook: {
+        one: 'webhook',
+        add: 'Add incoming webhook',
+        title: 'Incoming webhooks',
+        added: 'Incoming webhook added. Reveal its URL to use it.',
+        deleteNote: 'Its URL stops working.',
+    },
+    schedule: {
+        one: 'schedule',
+        add: 'Add schedule',
+        title: 'Schedules',
+        added: 'Schedule added.',
+        deleteNote: 'No more sessions start from it.',
+    },
+};
+
+/**
+ * Settings › Webhooks › Incoming (URLs that start sessions), and Settings › Schedules
+ * (times that start sessions): the same kind of thing on the server, started differently.
+ */
+export function IncomingWebhooks({ kind = 'webhook' }: { kind?: Kind }) {
+    const words = WORDS[kind];
     const toast = useToast();
     const live = useLive();
     const [hooks, setHooks] = useState<IncomingHook[] | null>(null);
@@ -48,17 +78,17 @@ export function IncomingWebhooks() {
     const load = useCallback(async () => {
         try {
             const data = await api.get<{ hooks: IncomingHook[]; labels?: Record<string, SessionLabel[]> }>('/api/incoming');
-            setHooks(data.hooks);
+            // Servers before 0.2.31 send no kind: all webhooks.
+            const mine = data.hooks.filter((h) => (h.kind ?? 'webhook') === kind);
+            setHooks(mine);
             setLabels(data.labels ?? {});
-            // The open one stays open; a single webhook opens by itself.
-            setSelectedId((id) =>
-                data.hooks.some((h) => h.id === id) ? id : data.hooks.length === 1 ? data.hooks[0].id : null,
-            );
-            if (data.hooks.length === 0) setForm((f) => f ?? 'new');
+            // The open one stays open; a single one opens by itself.
+            setSelectedId((id) => (mine.some((h) => h.id === id) ? id : mine.length === 1 ? mine[0].id : null));
+            if (mine.length === 0) setForm((f) => f ?? 'new');
         } catch (e) {
-            toast.error(errorMessage(e, 'Could not load incoming webhooks.'));
+            toast.error(errorMessage(e, `Could not load the ${words.title.toLowerCase()}.`));
         }
-    }, [toast]);
+    }, [toast, kind, words]);
 
     const loadCalls = useCallback(async (id: number) => {
         try {
@@ -89,7 +119,7 @@ export function IncomingWebhooks() {
             await api.patch(`/api/incoming/${h.id}`, { enabled });
             await load();
         } catch (e) {
-            toast.error(errorMessage(e, 'Could not change the webhook.'));
+            toast.error(errorMessage(e, `Could not change the ${words.one}.`));
         }
     }
 
@@ -97,10 +127,10 @@ export function IncomingWebhooks() {
         try {
             await api.del(`/api/incoming/${h.id}`);
             setDeleting(null);
-            toast.success('Incoming webhook deleted.');
+            toast.success(kind === 'schedule' ? 'Schedule deleted.' : 'Incoming webhook deleted.');
             await load();
         } catch (e) {
-            toast.error(errorMessage(e, 'Could not delete the webhook.'));
+            toast.error(errorMessage(e, `Could not delete the ${words.one}.`));
         }
     }
 
@@ -111,7 +141,7 @@ export function IncomingWebhooks() {
         <>
             <HeadActions>
                 <Button aria-expanded={form !== null} aria-controls="hook-form" onClick={() => setForm(form ? null : 'new')}>
-                    {form ? 'Close form' : 'Add incoming webhook'}
+                    {form ? 'Close form' : words.add}
                 </Button>
             </HeadActions>
 
@@ -119,6 +149,7 @@ export function IncomingWebhooks() {
                 <HookForm
                     key={form === 'new' ? 'new' : form.id}
                     initial={form === 'new' ? null : form}
+                    kind={kind}
                     labels={labels}
                     onLabels={(id, list) => setLabels((all) => ({ ...all, [id]: list }))}
                     canCancel={(hooks?.length ?? 0) > 0}
@@ -127,18 +158,19 @@ export function IncomingWebhooks() {
                         setForm(null);
                         await load();
                         setSelectedId(hook.id);
-                        toast.success(created ? 'Incoming webhook added. Reveal its URL to use it.' : 'Changes saved.');
+                        toast.success(created ? words.added : 'Changes saved.');
                     }}
                 />
             )}
 
-            <Panel title="Incoming webhooks" titleId="incoming-heading">
+            <Panel title={words.title} titleId={`${kind}-heading`}>
                 {hooks === null ? (
                     <p className="m-0 px-5 py-6 text-dim">Loading…</p>
                 ) : hooks.length === 0 ? (
                     <p className="m-0 px-5 py-6 text-dim">
-                        None yet. An incoming webhook gives you a URL: when GitHub, a CI job, a form or a phone shortcut
-                        calls it, Termlab starts a session with the request as its first message.
+                        {kind === 'schedule'
+                            ? 'None yet. A schedule starts a session at set times, like a nightly dependency update or a Monday summary of last week’s commits.'
+                            : 'None yet. An incoming webhook gives you a URL: when GitHub, a CI job, a form or a phone shortcut calls it, Termlab starts a session with the request as its first message.'}
                     </p>
                 ) : (
                     hooks.map((h) => {
@@ -166,7 +198,13 @@ export function IncomingWebhooks() {
                                             </span>
                                             {h.name}
                                         </span>
-                                        <span className="truncate font-mono text-xs text-faint">{h.url_hint}</span>
+                                        {kind === 'schedule' ? (
+                                            <span className="text-xs text-faint">
+                                                {describeSchedule(h.schedule)} ({h.timezone.replaceAll('_', ' ')})
+                                            </span>
+                                        ) : (
+                                            <span className="truncate font-mono text-xs text-faint">{h.url_hint}</span>
+                                        )}
                                         <span className="text-[13px] text-dim">
                                             {agentName(h)} in {h.project_template ? 'the project the request names' : h.project}
                                             {h.machine ? ` on ${h.machine}` : ''} · {PERMISSION_LABEL[h.permission]}
@@ -184,7 +222,13 @@ export function IncomingWebhooks() {
                                     </button>
                                     <div className="flex flex-wrap items-center gap-4">
                                         <span className="text-[13px] text-dim">
-                                            {h.last_call_at ? `Called ${timeAgo(h.last_call_at)}` : 'Not called yet'}
+                                            {kind === 'schedule'
+                                                ? h.next_run_at
+                                                    ? `Next run ${timeUntil(h.next_run_at)}`
+                                                    : 'Not running'
+                                                : h.last_call_at
+                                                  ? `Called ${timeAgo(h.last_call_at)}`
+                                                  : 'Not called yet'}
                                         </span>
                                         {h.project_missing && <Pill tone="bad">Project missing</Pill>}
                                         <button
@@ -192,7 +236,7 @@ export function IncomingWebhooks() {
                                             role="switch"
                                             aria-checked={h.enabled}
                                             aria-label={`${h.name}: ${h.enabled ? 'on' : 'off'}`}
-                                            title={h.enabled ? 'Turn off: calls get 403' : 'Turn on'}
+                                            title={h.enabled ? (kind === 'schedule' ? 'Turn off: no runs until it’s back on' : 'Turn off: calls get 403') : 'Turn on'}
                                             onClick={() => void setEnabled(h, !h.enabled)}
                                             className="cursor-pointer border-0 bg-transparent p-0"
                                         >
@@ -209,11 +253,11 @@ export function IncomingWebhooks() {
                                 {deleting === h.id && (
                                     <div role="alert" className="mx-5 mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-bad-line bg-bad-bg p-3">
                                         <p className="m-0 text-sm text-ink">
-                                            Delete “{h.name}” and its call log? Its URL stops working.
+                                            Delete “{h.name}” and its log? {words.deleteNote}
                                         </p>
                                         <div className="flex gap-2">
                                             <Button variant="danger" size="sm" onClick={() => void remove(h)}>
-                                                Delete webhook
+                                                Delete {words.one}
                                             </Button>
                                             <Button variant="outline" size="sm" onClick={() => setDeleting(null)}>
                                                 Cancel
@@ -237,6 +281,7 @@ const CUSTOM_MODEL = '__custom__';
 
 function HookForm({
     initial,
+    kind,
     labels: allLabels,
     onLabels,
     canCancel,
@@ -244,6 +289,7 @@ function HookForm({
     onSaved,
 }: {
     initial: IncomingHook | null;
+    kind: Kind;
     labels: Record<string, SessionLabel[]>;
     /** A label was made on a computer: its labels now. */
     onLabels: (machineId: number, labels: SessionLabel[]) => void;
@@ -275,9 +321,38 @@ function HookForm({
     const [customModel, setCustomModel] = useState(
         !!initial?.model && !(mp?.agents.find((a) => a.agent === initial.agent)?.models ?? []).includes(initial.model),
     );
+    const scheduled = kind === 'schedule';
     const [title, setTitle] = useState(initial?.title ?? '');
-    const [message, setMessage] = useState(initial?.message ?? '{{body}}');
+    const [message, setMessage] = useState(initial?.message ?? (scheduled ? '' : '{{body}}'));
     const [notify, setNotify] = useState(initial?.notify ?? true);
+    const [presetId, setPresetId] = useState(initial?.preset ?? '');
+    const [filterTemplate, setFilterTemplate] = useState(initial?.filter_template ?? '');
+    const [filterValues, setFilterValues] = useState(initial?.filter_values ?? '');
+    const [schedule, setSchedule] = useState(initial?.schedule || '0 9 * * 1-5');
+    const [timezone, setTimezone] = useState(initial?.timezone || browserTimeZone());
+    const [skipBusy, setSkipBusy] = useState(initial?.skip_busy ?? true);
+
+    /** Fills the form from a ready-made webhook; blank leaves what's typed. */
+    function applyPreset(p: HookPreset | undefined) {
+        const before = findPreset(presetId);
+        setPresetId(p?.id ?? '');
+        if (!p) return;
+        if (!name.trim() || name === before?.name) setName(p.name);
+        if (p.projectTemplate) {
+            setProjectMode('request');
+            setProjectTemplate(p.projectTemplate);
+            // A repository whose name matches no project is refused, not sent somewhere else.
+            setFolderId(0);
+        } else {
+            setProjectMode('fixed');
+            if (!folderId) setFolderId(mp?.projects[0]?.id ?? 0);
+        }
+        setTitle(p.title);
+        setMessage(p.message);
+        setLabelsTemplate(p.labelsTemplate ?? '');
+        setFilterTemplate(p.filterTemplate ?? '');
+        setFilterValues(p.filterValues ?? '');
+    }
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -299,9 +374,14 @@ function HookForm({
 
     async function submit(e: FormEvent) {
         e.preventDefault();
-        const request = projectMode === 'request';
+        const request = projectMode === 'request' && !scheduled;
         if (machineId === null || !agent || (!request && !folderId) || (request && !projectTemplate.trim())) {
             setError(request ? 'Say where the project comes from, like {{body.project}}.' : 'Pick a computer, a project and an agent.');
+
+            return;
+        }
+        if (filterTemplate.trim() && !filterValues.trim()) {
+            setError('Say which values of the filter start a session, or clear the filter.');
 
             return;
         }
@@ -313,14 +393,19 @@ function HookForm({
             folder_id: folderId,
             project_template: request ? projectTemplate.trim() : '',
             label_ids: labelIds.filter((id) => machineLabels.some((l) => l.id === id)),
-            labels_template: labelsTemplate.trim(),
-            create_labels: createLabels,
+            labels_template: scheduled ? '' : labelsTemplate.trim(),
+            create_labels: createLabels && !scheduled,
             agent,
             permission: effectivePermission(permission, info),
             model: info?.model_flag ? model.trim() : '',
             title: title.trim(),
             message,
             notify: notify && !shell,
+            preset: presetId,
+            ...(scheduled
+                ? { schedule, timezone, skip_busy: skipBusy }
+                : { filter_template: filterTemplate.trim(), filter_values: filterTemplate.trim() ? filterValues.trim() : '' }),
+            ...(initial ? {} : { kind }),
         };
         try {
             const hook = initial
@@ -328,7 +413,7 @@ function HookForm({
                 : await api.post<IncomingHook>('/api/incoming', body);
             await onSaved(hook, !initial);
         } catch (err) {
-            setError(errorMessage(err, 'Could not save the webhook.'));
+            setError(errorMessage(err, `Could not save the ${scheduled ? 'schedule' : 'webhook'}.`));
         } finally {
             setBusy(false);
         }
@@ -337,7 +422,7 @@ function HookForm({
     if (machines.length === 0) {
         return (
             <section ref={box} id="hook-form" className="rounded-[14px] border border-amber-line bg-panel p-6 text-sm text-dim max-sm:p-4">
-                Pair a computer running Termlab 0.2.9 or newer first: an incoming webhook starts its sessions there.
+                Pair a computer running Termlab 0.2.9 or newer first: {scheduled ? 'a schedule' : 'an incoming webhook'} starts its sessions there.
             </section>
         );
     }
@@ -350,9 +435,37 @@ function HookForm({
             className="flex flex-col gap-5 rounded-[14px] border border-amber-line bg-panel p-6 max-sm:p-4"
         >
             <h2 id="hook-form-heading" className="m-0 text-lg font-semibold">
-                {initial ? `Edit ${initial.name}` : 'New incoming webhook'}
+                {initial ? `Edit ${initial.name}` : scheduled ? 'New schedule' : 'New incoming webhook'}
             </h2>
             <form onSubmit={submit} className="flex flex-col gap-5">
+                {!scheduled && !initial && (
+                    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                        <legend className="pb-2 text-sm font-medium">Start from</legend>
+                        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-2">
+                            {[undefined, ...PRESETS].map((p) => {
+                                const on = (p?.id ?? '') === presetId;
+
+                                return (
+                                    <button
+                                        key={p?.id ?? 'blank'}
+                                        type="button"
+                                        aria-pressed={on}
+                                        onClick={() => applyPreset(p)}
+                                        className={cn(
+                                            'flex cursor-pointer flex-col gap-1 rounded-[10px] border p-3 text-left',
+                                            on ? 'border-amber-line bg-raised' : 'border-line bg-transparent hover:bg-raised',
+                                        )}
+                                    >
+                                        <span className="text-sm font-medium text-ink">{p?.label ?? 'Blank'}</span>
+                                        <span className="text-[13px] leading-snug text-dim">
+                                            {p?.desc ?? 'Fill in the templates yourself, for a form, a phone shortcut or any other service.'}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </fieldset>
+                )}
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-4">
                     <Field id="hook-name" label="Name">
                         <input
@@ -361,7 +474,7 @@ function HookForm({
                             maxLength={100}
                             value={name}
                             onChange={(e) => setName(e.target.value)}
-                            placeholder="Fix GitHub issues"
+                            placeholder={scheduled ? 'Nightly dependency update' : 'Fix GitHub issues'}
                             className={inputClass}
                         />
                     </Field>
@@ -440,22 +553,35 @@ function HookForm({
                     )}
                 </div>
 
+                {scheduled && (
+                    <SchedulePicker
+                        schedule={schedule}
+                        timezone={timezone}
+                        onChange={(s, tz) => {
+                            setSchedule(s);
+                            setTimezone(tz);
+                        }}
+                    />
+                )}
+
                 <fieldset className="m-0 flex flex-col gap-2.5 border-0 p-0">
                     <legend className="pb-2 text-sm font-medium">Project</legend>
-                    <Segmented<ProjectMode>
-                        label="Where the project comes from"
-                        options={[
-                            { value: 'fixed', label: 'One project' },
-                            { value: 'request', label: 'From the request' },
-                        ]}
-                        value={projectMode}
-                        onChange={(m) => {
-                            setProjectMode(m);
-                            if (m === 'fixed' && !folderId) setFolderId(mp?.projects[0]?.id ?? 0);
-                        }}
-                        className="self-start"
-                    />
-                    {projectMode === 'fixed' ? (
+                    {!scheduled && (
+                        <Segmented<ProjectMode>
+                            label="Where the project comes from"
+                            options={[
+                                { value: 'fixed', label: 'One project' },
+                                { value: 'request', label: 'From the request' },
+                            ]}
+                            value={projectMode}
+                            onChange={(m) => {
+                                setProjectMode(m);
+                                if (m === 'fixed' && !folderId) setFolderId(mp?.projects[0]?.id ?? 0);
+                            }}
+                            className="self-start"
+                        />
+                    )}
+                    {projectMode === 'fixed' || scheduled ? (
                         <select
                             id="hook-project"
                             aria-label="Project"
@@ -536,21 +662,23 @@ function HookForm({
                             No labels on {machineName} yet. New label makes one there, the same as in Termlab.
                         </span>
                     )}
-                    <Field
-                        id="hook-labels-template"
-                        label="Labels from the request"
-                        optional
-                        hint="Label names, as a JSON list or separated by commas, matched whatever their capitals."
-                    >
-                        <input
+                    {!scheduled && (
+                        <Field
                             id="hook-labels-template"
-                            value={labelsTemplate}
-                            onChange={(e) => setLabelsTemplate(e.target.value)}
-                            placeholder="{{body.labels}}"
-                            className={cn(inputClass, 'max-w-[420px] font-mono text-sm')}
-                        />
-                    </Field>
-                    {labelsTemplate.trim() && (
+                            label="Labels from the request"
+                            optional
+                            hint="Label names, as a JSON list or separated by commas, matched whatever their capitals."
+                        >
+                            <input
+                                id="hook-labels-template"
+                                value={labelsTemplate}
+                                onChange={(e) => setLabelsTemplate(e.target.value)}
+                                placeholder="{{body.labels}}"
+                                className={cn(inputClass, 'max-w-[420px] font-mono text-sm')}
+                            />
+                        </Field>
+                    )}
+                    {!scheduled && labelsTemplate.trim() && (
                         <label className="flex cursor-pointer items-center gap-2 text-sm">
                             <input
                                 type="checkbox"
@@ -573,21 +701,69 @@ function HookForm({
                         className="self-start"
                     />
                     <span className={cn('text-[13px]', effectivePermission(permission, info) === 'full_auto' ? 'text-bad' : 'text-dim')}>
-                        {PERMISSIONS.find((p) => p.value === effectivePermission(permission, info))?.desc}
+                        {scheduled && effectivePermission(permission, info) === 'full_auto'
+                            ? FULL_AUTO_SCHEDULED
+                            : PERMISSIONS.find((p) => p.value === effectivePermission(permission, info))?.desc}
                     </span>
+                    {scheduled && effectivePermission(permission, info) !== 'full_auto' && (
+                        <span className="text-[13px] text-dim">A run at night waits at the first prompt until you answer it.</span>
+                    )}
                 </fieldset>
+
+                {!scheduled && (
+                    <fieldset className="m-0 flex flex-col gap-2.5 border-0 p-0">
+                        <legend className="pb-2 text-sm font-medium">
+                            Only when <span className="font-normal text-dim">(optional)</span>
+                        </legend>
+                        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-4">
+                            <Field
+                                id="hook-filter"
+                                label="This, filled in from the request"
+                                hint="Blank: every call starts a session."
+                            >
+                                <input
+                                    id="hook-filter"
+                                    value={filterTemplate}
+                                    onChange={(e) => setFilterTemplate(e.target.value)}
+                                    placeholder="{{headers.x-github-event}}/{{body.action}}"
+                                    spellCheck={false}
+                                    className={cn(inputClass, 'font-mono text-sm')}
+                                />
+                            </Field>
+                            <Field
+                                id="hook-filter-values"
+                                label="Is one of"
+                                hint="Separated by commas, any capitals. Other calls are answered 200 and logged as skipped."
+                            >
+                                <input
+                                    id="hook-filter-values"
+                                    value={filterValues}
+                                    disabled={!filterTemplate.trim()}
+                                    onChange={(e) => setFilterValues(e.target.value)}
+                                    placeholder="issues/opened, issues/reopened"
+                                    spellCheck={false}
+                                    className={cn(inputClass, 'font-mono text-sm disabled:opacity-60')}
+                                />
+                            </Field>
+                        </div>
+                    </fieldset>
+                )}
 
                 <Field
                     id="hook-message"
-                    label={shell ? 'Command' : 'First message'}
-                    hint={<TemplateHelp />}
+                    label={shell ? 'Command' : scheduled ? 'What the agent should do' : 'First message'}
+                    hint={scheduled ? 'Sent as written as the session’s first message, each time it runs.' : <TemplateHelp />}
                 >
                     <textarea
                         id="hook-message"
                         rows={4}
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
-                        placeholder={'Fix this issue: {{body.issue.title}}\n\n{{body.issue.body}}'}
+                        placeholder={
+                            scheduled
+                                ? 'Update the dependencies, run the tests, and open a pull request if they pass.'
+                                : 'Fix this issue: {{body.issue.title}}\n\n{{body.issue.body}}'
+                        }
                         className={cn(inputClass, 'py-2.5 font-mono text-sm')}
                     />
                 </Field>
@@ -595,14 +771,18 @@ function HookForm({
                     id="hook-title"
                     label="Session title"
                     optional
-                    hint="Blank: Termlab names it as usual. Needs Termlab 0.2.14 on the computer."
+                    hint={
+                        scheduled
+                            ? 'Blank: Termlab names it as usual.'
+                            : 'Blank: Termlab names it as usual. Needs Termlab 0.2.14 on the computer.'
+                    }
                 >
                     <input
                         id="hook-title"
                         maxLength={500}
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
-                        placeholder="#{{body.issue.number}} {{body.issue.title}}"
+                        placeholder={scheduled ? 'Dependency update' : '#{{body.issue.number}} {{body.issue.title}}'}
                         className={cn(inputClass, 'font-mono text-sm')}
                     />
                 </Field>
@@ -611,6 +791,20 @@ function HookForm({
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
                         <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} className="size-[18px] accent-amber" />
                         Notify me when the session needs input
+                    </label>
+                )}
+                {scheduled && (
+                    <label className="flex cursor-pointer items-start gap-2 text-sm">
+                        <input
+                            type="checkbox"
+                            checked={skipBusy}
+                            onChange={(e) => setSkipBusy(e.target.checked)}
+                            className="mt-0.5 size-[18px] shrink-0 accent-amber"
+                        />
+                        <span>
+                            Skip a run while the last session it started is still running or waiting for you
+                            <span className="block text-[13px] text-dim">So a slow run, or one waiting for an approval, doesn’t pile up new ones.</span>
+                        </span>
                     </label>
                 )}
 
@@ -622,7 +816,11 @@ function HookForm({
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
                     <span className="text-sm text-dim">
-                        {initial ? 'The URL stays the same.' : 'Its URL is created when you save.'}
+                        {scheduled
+                            ? 'Runs that find the computer offline wait up to 30 minutes for it.'
+                            : initial
+                              ? 'The URL stays the same.'
+                              : 'Its URL is created when you save.'}
                     </span>
                     <div className="flex gap-2">
                         {(canCancel || initial) && (
@@ -631,7 +829,7 @@ function HookForm({
                             </Button>
                         )}
                         <Button type="submit" disabled={busy}>
-                            {initial ? 'Save changes' : 'Create webhook'}
+                            {initial ? 'Save changes' : scheduled ? 'Create schedule' : 'Create webhook'}
                         </Button>
                     </div>
                 </div>
@@ -797,6 +995,23 @@ function HookDetails({
     const [url, setUrl] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [confirmRoll, setConfirmRoll] = useState(false);
+    const scheduled = hook.kind === 'schedule';
+    const setup = findPreset(hook.preset)?.setup;
+
+    async function runNow() {
+        setBusy(true);
+        try {
+            await api.post(`/api/incoming/${hook.id}/run`);
+            toast.success(`Starting a session on ${hook.machine ?? 'the computer'}.`);
+            // The computer answers within a second or two.
+            window.setTimeout(onRefresh, 1500);
+            onRefresh();
+        } catch (e) {
+            toast.error(errorMessage(e, 'Could not start it.'));
+        } finally {
+            setBusy(false);
+        }
+    }
 
     async function fetchUrl(path: 'url' | 'roll'): Promise<string | null> {
         setBusy(true);
@@ -836,67 +1051,114 @@ function HookDetails({
 
     return (
         <div id={`hook-${hook.id}`} className="mx-5 mb-5 overflow-hidden rounded-[12px] border border-line bg-panel">
-            <section aria-labelledby={`url-heading-${hook.id}`} className="flex flex-col gap-2.5 p-4">
-                <div className="flex items-center justify-between gap-3">
-                    <h3 id={`url-heading-${hook.id}`} className="m-0 text-sm font-semibold">
-                        Webhook URL
-                    </h3>
-                    {!confirmRoll && (
-                        <button
-                            type="button"
-                            onClick={() => setConfirmRoll(true)}
-                            className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-[13px] text-dim hover:bg-raised hover:text-ink"
-                        >
-                            Make a new URL
-                        </button>
-                    )}
-                </div>
-                <div className="flex gap-2">
-                    <code className="flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink-soft [scrollbar-width:thin]">
-                        {url ?? hook.url_hint}
-                    </code>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="min-h-10"
-                        disabled={busy}
-                        onClick={async () => setUrl(url ? null : await fetchUrl('url'))}
-                    >
-                        {url ? 'Hide' : 'Reveal'}
-                    </Button>
-                    <Button variant="outline" size="sm" className="min-h-10" disabled={busy} onClick={() => void copy()}>
-                        Copy
-                    </Button>
-                </div>
-                <p className="m-0 text-[13px] leading-relaxed text-dim">
-                    Paste it where the other service asks for a webhook URL (in GitHub: the repository's Settings › Webhooks).
-                    Each <span className="font-mono text-ink-soft">POST</span> starts a session. Anyone with the URL can call it,
-                    so keep it secret.
-                </p>
-                {confirmRoll && (
-                    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-bad-line bg-bad-bg p-3">
-                        <p className="m-0 text-sm text-ink">The old URL stops working right away; update whatever calls it.</p>
-                        <div className="flex gap-2">
-                            <Button variant="danger" size="sm" disabled={busy} onClick={() => void roll()}>
-                                Make new URL
-                            </Button>
-                            <Button variant="outline" size="sm" onClick={() => setConfirmRoll(false)}>
-                                Cancel
-                            </Button>
-                        </div>
+            {scheduled ? (
+                <section aria-labelledby={`runs-heading-${hook.id}`} className="flex flex-col gap-2.5 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                        <h3 id={`runs-heading-${hook.id}`} className="m-0 text-sm font-semibold">
+                            {describeSchedule(hook.schedule)}
+                            <span className="font-normal text-dim"> · {hook.timezone.replaceAll('_', ' ')}</span>
+                        </h3>
+                        <Button variant="outline" size="sm" disabled={busy} onClick={() => void runNow()}>
+                            Run now
+                        </Button>
                     </div>
-                )}
-                {hook.project_missing && (
-                    <p role="alert" className="m-0 text-sm text-bad">
-                        {hook.project} is no longer on {hook.machine ?? 'the computer'}. Edit the webhook to pick a project.
+                    <p className="m-0 text-[13px] leading-relaxed text-dim">
+                        {hook.enabled && hook.next_runs.length > 0
+                            ? `Next: ${hook.next_runs.map((r) => formatRun(r, hook.timezone)).join(' · ')}`
+                            : 'Turned off: it doesn’t run until you turn it back on.'}
                     </p>
-                )}
-            </section>
+                    <p className="m-0 text-[13px] leading-relaxed text-dim">
+                        Run now starts a session the same way, to try it out; the next run stays when it was.
+                    </p>
+                    {hook.project_missing && (
+                        <p role="alert" className="m-0 text-sm text-bad">
+                            {hook.project} is no longer on {hook.machine ?? 'the computer'}. Edit the schedule to pick a project.
+                        </p>
+                    )}
+                </section>
+            ) : (
+                <section aria-labelledby={`url-heading-${hook.id}`} className="flex flex-col gap-2.5 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                        <h3 id={`url-heading-${hook.id}`} className="m-0 text-sm font-semibold">
+                            Webhook URL
+                        </h3>
+                        {!confirmRoll && (
+                            <button
+                                type="button"
+                                onClick={() => setConfirmRoll(true)}
+                                className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-[13px] text-dim hover:bg-raised hover:text-ink"
+                            >
+                                Make a new URL
+                            </button>
+                        )}
+                    </div>
+                    <div className="flex gap-2">
+                        <code className="flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink-soft [scrollbar-width:thin]">
+                            {url ?? hook.url_hint}
+                        </code>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="min-h-10"
+                            disabled={busy}
+                            onClick={async () => setUrl(url ? null : await fetchUrl('url'))}
+                        >
+                            {url ? 'Hide' : 'Reveal'}
+                        </Button>
+                        <Button variant="outline" size="sm" className="min-h-10" disabled={busy} onClick={() => void copy()}>
+                            Copy
+                        </Button>
+                    </div>
+                    <p className="m-0 text-[13px] leading-relaxed text-dim">
+                        Paste it where the other service asks for a webhook URL (in GitHub: the repository's Settings › Webhooks).
+                        Each <span className="font-mono text-ink-soft">POST</span> starts a session. Anyone with the URL can call it,
+                        so keep it secret.
+                    </p>
+                    {confirmRoll && (
+                        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-bad-line bg-bad-bg p-3">
+                            <p className="m-0 text-sm text-ink">The old URL stops working right away; update whatever calls it.</p>
+                            <div className="flex gap-2">
+                                <Button variant="danger" size="sm" disabled={busy} onClick={() => void roll()}>
+                                    Make new URL
+                                </Button>
+                                <Button variant="outline" size="sm" onClick={() => setConfirmRoll(false)}>
+                                    Cancel
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+                    {setup && (
+                        <ol className="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-[13px] leading-relaxed text-dim">
+                            {setup.map((step) => (
+                                <li key={step.text}>
+                                    {step.text}
+                                    {step.code && (
+                                        <pre className="mt-1.5 overflow-x-auto rounded-lg border border-line bg-bg p-2.5 font-mono text-[12px] text-ink-soft [scrollbar-width:thin]">
+                                            {step.code}
+                                        </pre>
+                                    )}
+                                </li>
+                            ))}
+                        </ol>
+                    )}
+                    {hook.filter_template && (
+                        <p className="m-0 text-[13px] leading-relaxed text-dim">
+                            Only when <code className="font-mono text-ink-soft">{hook.filter_template}</code> is{' '}
+                            <code className="font-mono text-ink-soft">{hook.filter_values}</code>; other calls are skipped.
+                        </p>
+                    )}
+                    {hook.project_missing && (
+                        <p role="alert" className="m-0 text-sm text-bad">
+                            {hook.project} is no longer on {hook.machine ?? 'the computer'}. Edit the webhook to pick a project.
+                        </p>
+                    )}
+                </section>
+            )}
 
             <section aria-labelledby={`calls-heading-${hook.id}`} className="border-t border-line">
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                     <h3 id={`calls-heading-${hook.id}`} className="m-0 text-sm font-semibold">
-                        Recent calls
+                        {scheduled ? 'Recent runs' : 'Recent calls'}
                     </h3>
                     <button
                         type="button"
@@ -908,7 +1170,7 @@ function HookDetails({
                 </div>
                 {calls.length === 0 ? (
                     <p className="m-0 px-4 pb-4 text-[13px] text-dim">
-                        No calls yet. They show here with what each one started.
+                        {scheduled ? 'No runs yet. They show here with what each one started.' : 'No calls yet. They show here with what each one started.'}
                     </p>
                 ) : (
                     <div className="relative overflow-x-auto">
@@ -916,7 +1178,7 @@ function HookDetails({
                             <thead>
                                 <tr className="border-t border-line-soft text-left text-xs text-dim">
                                     <th scope="col" className="px-4 py-2 font-medium">Result</th>
-                                    <th scope="col" className="px-4 py-2 font-medium">From</th>
+                                    <th scope="col" className="px-4 py-2 font-medium">{scheduled ? 'How' : 'From'}</th>
                                     <th scope="col" className="px-4 py-2 font-medium">When</th>
                                     <th scope="col" className="px-4 py-2 font-medium">
                                         <span className="sr-only">Session</span>
@@ -933,7 +1195,9 @@ function HookDetails({
                                                 <Pill tone={st.tone}>{st.label}</Pill>
                                                 {c.error && <div className="mt-1.5 text-xs text-dim">{c.error}</div>}
                                             </td>
-                                            <td className="px-4 py-2.5 font-mono text-[13px] text-dim">{c.ip ?? '—'}</td>
+                                            <td className={cn('px-4 py-2.5 text-[13px] text-dim', c.via === 'url' && 'font-mono')}>
+                                                {c.via === 'schedule' ? 'On schedule' : c.via === 'manual' ? 'Run now' : (c.ip ?? '—')}
+                                            </td>
                                             <td className="px-4 py-2.5 text-dim">{timeAgo(c.created_at)}</td>
                                             <td className="px-4 py-2.5 text-right">
                                                 {c.session_id && (

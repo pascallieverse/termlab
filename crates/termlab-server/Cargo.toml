@@ -12,9 +12,12 @@ argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", features = ["ws", "macros"] }
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
+cronexpr = "1.7"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 hex = "0.4"
 hmac = "0.12"
+# Schedules: time zones, with the database built in (the Docker image may have none).
+jiff = { version = "0.2.46", features = ["tzdb-bundle-always"] }
 mime_guess = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rand = "0.8"

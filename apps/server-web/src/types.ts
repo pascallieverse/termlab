@@ -214,14 +214,33 @@ export type IncomingHook = {
     notify: boolean;
     enabled: boolean;
     last_call_at: string | null;
-    /** The URL's start; the full URL is fetched on request. */
-    url_hint: string;
+    /** The URL's start; the full URL is fetched on request. Null for a schedule. */
+    url_hint: string | null;
+    /** A webhook starts when its URL is called; a schedule when its time comes. */
+    kind: 'webhook' | 'schedule';
+    /** The ready-made webhook it was made from (hook-presets.ts), or blank. */
+    preset: string;
+    /** Webhooks: a call starts a session only when this, filled in, is one of filter_values. */
+    filter_template: string;
+    /** Separated by commas or lines; any capitals. */
+    filter_values: string;
+    /** Schedules: five cron fields, in `timezone` (IANA). */
+    schedule: string;
+    timezone: string;
+    /** Schedules: skip a run while the last session it started is still running or waiting. */
+    skip_busy: boolean;
+    /** Schedules: the next run (UTC); null while turned off. */
+    next_run_at: string | null;
+    /** Schedules: the next few runs, with the schedule's own offset. */
+    next_runs: string[];
 };
 
 export type IncomingCall = {
     id: number;
     ip: string | null;
-    status: 'pending' | 'started' | 'failed' | 'offline' | 'disabled' | 'no_answer';
+    status: 'pending' | 'started' | 'failed' | 'offline' | 'disabled' | 'no_answer' | 'skipped' | 'missed';
+    /** url: its URL was called; schedule: its time came; manual: Run now. */
+    via: 'url' | 'schedule' | 'manual';
     session_id: string | null;
     error: string | null;
     created_at: string;

@@ -12,6 +12,7 @@ you open it in a browser or on your phone to:
 - get a push notification on your phone when a session needs you;
 - send signed webhooks (Slack, CI, your own scripts) when sessions change;
 - start a session when another service calls an incoming webhook URL (GitHub, CI, a form).
+- start sessions on a schedule (every weekday at 09:00, or any cron expression).
 
 It's one small binary with one SQLite file. There is no shared service in between: the
 only place that can reach your computers is the server you run.
@@ -228,7 +229,7 @@ Every setting is a flag or an environment variable.
   - Removing a computer under Machines cuts it off immediately, and Termlab unlinks itself.
   - Unlinking in Termlab removes it from the server.
 - **The audit log** (Settings) records sign-ins, failed sign-ins, every approval, message,
-  stop and hold, sessions started (from the web or an incoming webhook), and pairing and
+  stop and hold, sessions started (from the web, an incoming webhook or a schedule), and pairing and
   webhook changes, with the address they came from.
 - **Screen sharing** is off until it's switched on in Termlab on that computer; the server
   can't switch it on. Each session needs an authenticator code (again after 10 minutes), and

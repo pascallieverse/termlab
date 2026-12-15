@@ -177,6 +177,63 @@ const REMOTE_UNPAIRED = {
 };
 let remote: Record<string, unknown> = { ...REMOTE_UNPAIRED };
 
+/** The linked server's schedules and incoming webhooks for this computer (Settings › Schedules & webhooks). */
+function mockTrigger(t: Record<string, unknown>): Record<string, unknown> {
+  const kind = t.kind === "schedule" ? "schedule" : "webhook";
+  const runs = [1, 2, 3].map((d) => {
+    const at = new Date(Date.now() + d * 86_400_000);
+    at.setHours(9, 0, 0, 0);
+    return at.toISOString();
+  });
+  return {
+    folder_id: 1, project: null, project_missing: false, project_template: "", label_ids: [], labels_template: "",
+    create_labels: false, agent: "claude", permission: "ask_first", model: null, title: "", message: "", notify: true,
+    enabled: true, last_call_at: null, preset: "", filter_template: "", filter_values: "", schedule: "", timezone: "",
+    skip_busy: true, ...t, kind,
+    url_hint: kind === "webhook" ? "https://remote.example.com/api/hooks/th_x7Kq…" : null,
+    next_run_at: kind === "schedule" && t.enabled !== false ? runs[0] : null,
+    next_runs: kind === "schedule" ? runs : [],
+  };
+}
+
+let triggers = [
+  mockTrigger({ id: 1, kind: "schedule", name: "Nightly dependency update", agent: "codex", permission: "auto_edit", schedule: "0 3 * * *", timezone: "Europe/Amsterdam", message: "Update the dependencies, run the tests, and open a pull request if they pass." }),
+  mockTrigger({ id: 2, name: "Fix failed GitHub Actions runs", preset: "github-actions-failed", project_template: "{{body.repository.name}}", folder_id: null, filter_template: "{{headers.x-github-event}}/{{body.action}}/{{body.workflow_run.conclusion}}", filter_values: "workflow_run/completed/failure", last_call_at: new Date(Date.now() - 3_600_000).toISOString() }),
+];
+
+function mockRemoteCall(c: { method: string; path: string; body: Record<string, unknown> | null }) {
+  const ok = (body: unknown, status = 200) => ({ status, body });
+  const id = Number(c.path.split("/")[4]);
+  if (c.path === "/api/machine/triggers" && c.method === "GET") return ok({ hooks: triggers, labels: {} });
+  if (c.path === "/api/machine/triggers" && c.method === "POST") {
+    const t = mockTrigger({ ...c.body, id: Math.max(0, ...triggers.map((x) => x.id as number)) + 1 });
+    triggers = [t, ...triggers];
+    return ok(t, 201);
+  }
+  if (c.path === "/api/machine/schedules/preview") {
+    const s = String(c.body?.schedule ?? "");
+    if (s.trim().split(/\s+/).length !== 5)
+      return ok({ message: "A schedule has five parts: minute, hour, day of the month, month and day of the week (like 0 9 * * 1-5)." }, 422);
+    return ok({ next_runs: mockTrigger({ kind: "schedule" }).next_runs });
+  }
+  if (c.path.endsWith("/calls"))
+    return ok([
+      { id: 2, ip: null, via: "schedule", status: "started", session_id: null, error: null, created_at: new Date(Date.now() - 7_200_000).toISOString() },
+      { id: 1, ip: null, via: "schedule", status: "missed", session_id: null, error: "Missed the run at Mon 15 Dec 03:00: this computer was offline.", created_at: new Date(Date.now() - 90_000_000).toISOString() },
+    ]);
+  if (c.path.endsWith("/run")) return ok({ request_id: "hook-mock" }, 202);
+  if (c.path.endsWith("/url") || c.path.endsWith("/roll")) return ok({ url: "https://remote.example.com/api/hooks/th_x7KqP2mVn8sLwR4tYb6cZ1dF0gHj" });
+  if (c.method === "PATCH") {
+    triggers = triggers.map((t) => (t.id === id ? mockTrigger({ ...t, ...c.body }) : t));
+    return ok(triggers.find((t) => t.id === id));
+  }
+  if (c.method === "DELETE") {
+    triggers = triggers.filter((t) => t.id !== id);
+    return ok(null, 204);
+  }
+  return ok({ message: "Not found." }, 404);
+}
+
 export function install() {
   const envFiles = new Map<string, string>();
   mockWindows("main");
@@ -295,6 +352,8 @@ export function install() {
           remote = { ...remote, state: "connected", serverUrl: r.serverUrl, machineName: r.machineName, accountName: "My Termlab Server", plan: null, sessions: 6, viewers: 0 };
           return { ...remote };
         }
+        case "remoteCall":
+          return mockRemoteCall(req.params?.call as { method: string; path: string; body: Record<string, unknown> | null });
         case "remoteUnpair":
           remote = { ...REMOTE_UNPAIRED };
           return { ...remote };

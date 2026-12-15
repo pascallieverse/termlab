@@ -1,4 +1,4 @@
-// Settings: a sidebar of sections (General, Notifications, Remote access, Appearance, Terminal, Agents,
+// Settings: a sidebar of sections (General, Notifications, Remote access, Schedules & webhooks, Appearance, Terminal, Agents,
 // Shortcuts, About). Every choice applies at once; there is nothing to save.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -6,6 +6,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { PERMISSIONS, defaultPermission, setDefaultPermission } from "./agents";
 import { api, type AgentAction, type AgentId, type AgentInfo, type AgentInstall, type PermissionPreset } from "./api";
 import { AnimeArtSearch } from "./AnimeArtSearch";
+import { AutomationsSection } from "./AutomationsSection";
 import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, setAnimeArtSource } from "./AnimeCard";
 import { Dialog } from "./Dialog";
 import { InstructionsSection } from "./InstructionsSection";
@@ -49,6 +50,7 @@ type SectionId =
   | "general"
   | "notifications"
   | "remote"
+  | "automations"
   | "appearance"
   | "terminal"
   | "agents"
@@ -60,6 +62,12 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
   { id: "general", label: "General", icon: "sliders", desc: "How new sessions start, and the background service." },
   { id: "notifications", label: "Notifications", icon: "bell", desc: "When Termlab gets your attention." },
   { id: "remote", label: "Remote access", icon: "globe", desc: "Watch and answer these sessions from a browser or your phone." },
+  {
+    id: "automations",
+    label: "Schedules & webhooks",
+    icon: "clock",
+    desc: "Start sessions here at set times, or when GitHub, CI or another service calls a URL. Kept on your Termlab server.",
+  },
   { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the header and sidebar extras." },
   { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
   { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
@@ -170,6 +178,7 @@ export function SettingsDialog() {
             {section === "general" && <GeneralSection />}
             {section === "notifications" && <NotificationsSection />}
             {section === "remote" && <RemoteSection Group={Group} Row={Row} />}
+            {section === "automations" && <AutomationsSection Group={Group} Row={Row} onLink={() => go("remote")} />}
             {section === "appearance" && <AppearanceSection />}
             {section === "terminal" && <TerminalSection />}
             {section === "agents" && <AgentsSection />}

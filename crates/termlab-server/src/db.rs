@@ -158,6 +158,36 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ),
     ("webhook_endpoints", "auth_name", "text"),
     ("webhook_endpoints", "auth_secret", "text"),
+    // Schedules, and filters and templates for incoming webhooks (0.2.31).
+    (
+        "webhook_triggers",
+        "kind",
+        "text not null default 'webhook'",
+    ),
+    ("webhook_triggers", "schedule", "text not null default ''"),
+    ("webhook_triggers", "timezone", "text not null default ''"),
+    ("webhook_triggers", "next_run_at", "text"),
+    (
+        "webhook_triggers",
+        "filter_template",
+        "text not null default ''",
+    ),
+    (
+        "webhook_triggers",
+        "filter_values",
+        "text not null default ''",
+    ),
+    ("webhook_triggers", "preset", "text not null default ''"),
+    (
+        "webhook_triggers",
+        "skip_busy",
+        "integer not null default 1",
+    ),
+    (
+        "webhook_trigger_calls",
+        "via",
+        "text not null default 'url'",
+    ),
 ];
 
 /// Brings an older database up to date: adds the columns it lacks.
