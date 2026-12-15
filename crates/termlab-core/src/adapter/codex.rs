@@ -732,15 +732,20 @@ pub fn codex_agent_label(env: &UserEnv, thread_id: &str) -> Option<String> {
 /// The main conversation's label in Codex's footer.
 pub const CODEX_MAIN_LABEL: &str = "Main [default]";
 
-/// The lines under Codex's input box: its status line (which can wrap) and the key hints.
+/// The lines under Codex's input box: its status line (which can wrap) and, last on
+/// screen, the key hints. Above them comes a blank line, or a rule when Codex draws the
+/// input box with lines, or the input box itself.
 fn codex_footer(rows: &[String]) -> Option<&[String]> {
-    // The rule under the input box is the last one on screen.
-    let rule = rows.iter().rposition(|r| {
-        let r = r.trim();
-        r.chars().count() > 20 && r.chars().all(|c| c == '─')
-    })?;
-    let footer = &rows[rule + 1..];
-    (!footer.iter().all(|r| r.trim().is_empty())).then_some(footer)
+    let hints = rows.iter().rposition(|r| !r.trim().is_empty())?;
+    let is_rule = |r: &str| r.chars().count() > 20 && r.chars().all(|c| c == '─');
+    let start = rows[..hints]
+        .iter()
+        .rposition(|r| {
+            let r = r.trim();
+            r.is_empty() || is_rule(r) || r.starts_with('›')
+        })
+        .map_or(0, |i| i + 1);
+    Some(&rows[start..=hints])
 }
 
 /// Codex's input box is empty: only then does the footer offer `←` or `?`. Keys sent to
@@ -760,7 +765,8 @@ pub fn codex_shown_agent(rows: &[String]) -> Option<String> {
     // The status line is everything above the hints, its last part the agent.
     let hints = footer.iter().rposition(|r| !r.trim().is_empty())?;
     let status = footer[..hints].join(" ");
-    let label = status.rsplit(" · ").next()?;
+    // `model · folder · … · agent`: a history line caught mid-redraw has no such parts.
+    let (_, label) = status.rsplit_once(" · ")?;
     let label: String = label.split_whitespace().collect();
     let looks_like_agent = label.starts_with('`') && label.ends_with('`') || label.ends_with(']');
     (looks_like_agent && !label.is_empty()).then_some(label)
@@ -1090,6 +1096,23 @@ mod tests {
             Some("Hilbert[worker]")
         );
         assert!(codex_is_agent("Hilbert[worker]", "Hilbert [worker]"));
+
+        // Without lines around the input box (a wide terminal), as a live session drew it.
+        let boxless = screen(
+            "• Working (2m 58s • esc to interrupt) · 1 background terminal running · /ps to view\n\
+             \x20 └ Tip: Use /keymap to configure keyboard shortcuts.\n\
+             \n\
+             \n\
+             › Ask Codex to do anything\n\
+             \n\
+             \x20 GPT-6.3-Astra persistent · /Volumes/Storage/Sites/democms · Review Rust rebuild plan · Main [default]\n\
+             \x20 ← for agents · ? for shortcuts\n",
+        );
+        assert!(codex_input_empty(&boxless));
+        assert_eq!(
+            codex_shown_agent(&boxless).as_deref(),
+            Some("Main[default]")
+        );
 
         // Mid-redraw, or no sub-agents (no agent named): nothing to go by.
         assert!(codex_shown_agent(&main[..5]).is_none());
