@@ -332,13 +332,12 @@ export function Sidebar() {
                           : menu.open(e, `${s.title} actions`, sessionMenu(store, s, { picking, onPick: () => pick(s.id) }))
                       }
                       onSubagentMenu={(e, a) => menu.open(e, `${a.name} actions`, [
-                        {
-                          label: "Open in terminal",
-                          onSelect: () => openSubagentTerminal(store, s, a.id),
-                        },
-                        ...(s.agent === "claude"
-                          ? [{ label: "Back to main conversation", onSelect: () => openSubagentTerminal(store, s, null) }]
-                          : []),
+                        ...(switchesToSubagents(store, s)
+                          ? [
+                              { label: "Open in terminal", onSelect: () => openSubagentTerminal(store, s, a.id) },
+                              { label: "Back to main conversation", onSelect: () => openSubagentTerminal(store, s, null) },
+                            ]
+                          : [{ label: "Open session terminal", onSelect: () => openSubagentTerminal(store, s, null) }]),
                         {
                           label: "View sub-agent activity…",
                           onSelect: () => store.setSubagentView({ sessionId: s.id, subagentId: a.id }),
@@ -449,13 +448,40 @@ function FolderHead({
 }
 
 /**
- * Opens the session's terminal; for Claude Code, also switches it to the sub-agent's own view
- * (`null`: back to the main conversation), the way picking it in Claude's agent list would.
+ * Whether Termlab can switch this session's terminal to one of its sub-agents. For Codex, an
+ * outdated background service (kept while sessions run) doesn't know how yet.
+ */
+function switchesToSubagents(store: ReturnType<typeof useStore>, s: Session): boolean {
+  return s.agent === "claude" || (s.agent === "codex" && !store.daemon.outdated);
+}
+
+/**
+ * What a click on a sub-agent does. Agents whose terminal can't show a sub-agent get its
+ * activity instead; Codex under an outdated service gets its terminal and how to fix that.
+ */
+function openSubagent(store: ReturnType<typeof useStore>, s: Session, subagentId: string) {
+  if (switchesToSubagents(store, s) && s.live) {
+    openSubagentTerminal(store, s, subagentId);
+    return;
+  }
+  if (s.agent === "codex" && s.live) {
+    openSubagentTerminal(store, s, null);
+    store.toast("Restart the background service (in the header) to switch Codex's terminal to its sub-agents", "info");
+    return;
+  }
+  store.select(s.id, { view: "focus" });
+  store.setSubagentView({ sessionId: s.id, subagentId });
+}
+
+/**
+ * Opens the session's terminal; for Claude Code and Codex, also switches it to the sub-agent's
+ * own view (`null`: back to the main conversation), the way picking it in the agent's own list
+ * would.
  */
 function openSubagentTerminal(store: ReturnType<typeof useStore>, s: Session, subagentId: string | null) {
   store.setSubagentView(null);
   store.select(s.id, { view: "focus", tab: "terminal" });
-  if (s.agent !== "claude" || !s.live) return;
+  if (!switchesToSubagents(store, s) || !s.live) return;
   api.viewSubagent(s.id, subagentId).catch((e: unknown) => store.toast(errorText(e)));
 }
 
@@ -497,7 +523,7 @@ function SessionRow({ session: s, picked, picking, onPickClick, onMenu, onSubage
         if (onPickClick(e)) return;
         // The session's own row stands for its main conversation, next to its sub-agents'.
         store.select(s.id, { view: "focus" });
-        if (subagents.length > 0 && s.agent === "claude") {
+        if (subagents.length > 0 && switchesToSubagents(store, s)) {
           api.viewSubagent(s.id, null).catch((e: unknown) => store.toast(errorText(e)));
         }
       }}
@@ -527,8 +553,12 @@ function SessionRow({ session: s, picked, picking, onPickClick, onMenu, onSubage
             <button
               className="subagent running"
               aria-haspopup="menu"
-              title={`Open in ${s.title}'s terminal · Right-click for sub-agent activity`}
-              onClick={() => openSubagentTerminal(store, s, a.id)}
+              title={
+                switchesToSubagents(store, s)
+                  ? `Open in ${s.title}'s terminal · Right-click for sub-agent activity`
+                  : "View sub-agent activity · Right-click for more"
+              }
+              onClick={() => openSubagent(store, s, a.id)}
               onContextMenu={(e) => onSubagentMenu(e, a)}
             >
               <span className="subagent-dot" aria-hidden="true" />

@@ -1370,13 +1370,19 @@ impl Termlab {
     /// Termlab's own list puts them too. Agents start and finish all the time, though, so the
     /// row is only a first guess: after viewing it, the label on the input box (the agent's
     /// description) confirms it, and the other rows are tried when it doesn't match.
+    ///
+    /// Codex: see [`Self::view_codex_subagent`].
     pub fn view_subagent(&self, id: SessionId, subagent: Option<&str>) -> Result<()> {
         use crate::adapter::claude_panel_label_matches;
         let pty = self.live(id)?;
-        if self.record(id)?.agent != AgentId::Claude {
-            return Err(CoreError::InvalidInput(
-                "only Claude Code lists its sub-agents in the terminal".into(),
-            ));
+        match self.record(id)?.agent {
+            AgentId::Claude => {}
+            AgentId::Codex => return self.view_codex_subagent(&pty, subagent),
+            _ => {
+                return Err(CoreError::InvalidInput(
+                    "only Claude Code and Codex list their sub-agents in the terminal".into(),
+                ));
+            }
         }
         let (guess, name, description) = match subagent {
             None => (0, String::new(), None),
@@ -1460,6 +1466,75 @@ impl Termlab {
         Err(CoreError::InvalidInput(
             "that sub-agent isn't in Claude's list any more (it may have just finished)".into(),
         ))
+    }
+
+    /// Switches Codex's terminal to one of its sub-agents (`None`: back to the main
+    /// conversation) with ⌥→, which steps through its agents, until its footer names the one
+    /// wanted. Nothing is typed into the input box: while Codex works, typed text can sit
+    /// unseen and go out with the user's next message.
+    fn view_codex_subagent(&self, pty: &PtyProcess, subagent: Option<&str>) -> Result<()> {
+        use crate::adapter::{
+            CODEX_MAIN_LABEL, codex_agent_label, codex_input_empty, codex_is_agent,
+            codex_shown_agent,
+        };
+        let unavailable = |why: &str| {
+            CoreError::InvalidInput(format!(
+                "{why} — switch agents in the terminal with ⌥← / ⌥→ (or /subagents)"
+            ))
+        };
+        let label = match subagent {
+            None => CODEX_MAIN_LABEL.to_string(),
+            Some(sub) => codex_agent_label(&self.config.env, sub)
+                .ok_or_else(|| unavailable("Termlab can't find that sub-agent's Codex session"))?,
+        };
+        // The footer as it is now. While it works, Codex redraws it many times a second (and
+        // once more after the view resized for the click): a screen caught mid-frame can
+        // lack it, so it gets a moment to show.
+        let footer = |timeout: Duration, done: &dyn Fn(Option<&str>) -> bool| {
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                let rows = pty.screen().rows;
+                let shown = codex_shown_agent(&rows);
+                if parse_prompt(&rows).is_some() {
+                    return Err(CoreError::InvalidInput(
+                        "answer Codex's prompt first".into(),
+                    ));
+                }
+                // Already there: nothing to press, whatever is in the input box.
+                let there = shown.as_deref().is_some_and(|s| codex_is_agent(s, &label));
+                if there || codex_input_empty(&rows) && done(shown.as_deref()) {
+                    return Ok(shown);
+                }
+                if std::time::Instant::now() > deadline {
+                    return Err(if shown.is_some() && !codex_input_empty(&rows) {
+                        unavailable("Codex's input box isn't empty")
+                    } else {
+                        unavailable("Termlab can't tell which agent Codex shows")
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        };
+        let mut shown = footer(Duration::from_millis(1000), &|s| s.is_some())?.unwrap_or_default();
+        let mut seen = HashSet::new();
+        // ⌥→ (xterm's Alt+Right). Codex goes through its agents in the order they started,
+        // coming back round to the first.
+        while !codex_is_agent(&shown, &label) {
+            if !seen.insert(shown.clone()) {
+                return Err(CoreError::InvalidInput(
+                    "Codex doesn't list that sub-agent (it may have finished)".into(),
+                ));
+            }
+            pty.write(b"\x1b[1;3C".to_vec())?;
+            // Codex may load the agent's conversation first.
+            let before = shown.clone();
+            shown = footer(Duration::from_millis(4000), &|s| {
+                s.is_some_and(|s| s != before)
+            })
+            .map_err(|_| unavailable("Codex didn't switch agents"))?
+            .unwrap_or_default();
+        }
+        Ok(())
     }
 
     pub fn resize(&self, id: SessionId, size: TermSize) -> Result<()> {

@@ -36,7 +36,10 @@ pub use claude::{
     claude_transcript_marks, claude_transcript_title, claude_usage_windows,
     claude_user_status_line, encode_claude_path,
 };
-pub use codex::{CodexAdapter, codex_find_new_rollout, codex_plan_usage, codex_rollout_path};
+pub use codex::{
+    CODEX_MAIN_LABEL, CodexAdapter, codex_agent_label, codex_find_new_rollout, codex_input_empty,
+    codex_is_agent, codex_plan_usage, codex_rollout_path, codex_shown_agent,
+};
 pub use copilot::CopilotAdapter;
 pub use crush::CrushAdapter;
 pub use cursor::CursorAdapter;

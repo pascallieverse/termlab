@@ -706,6 +706,72 @@ impl AgentAdapter for CodexAdapter {
     }
 }
 
+/// What Codex's footer calls one of its agents while the terminal shows it: the agent's
+/// path (`` `/root/compat` ``), else its nickname and role (`Hilbert [worker]`); the main
+/// conversation is `Main [default]`. Read from the agent's rollout. Verified against
+/// codex-cli 0.177.
+pub fn codex_agent_label(env: &UserEnv, thread_id: &str) -> Option<String> {
+    let m = read_meta(&codex_rollout_path(env, thread_id)?)?;
+    if let Some(path) = m.agent_path.filter(|p| !p.trim().is_empty()) {
+        return Some(format!("`{path}`"));
+    }
+    let nickname = m
+        .nickname
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let role = m.role.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    Some(match (nickname, role) {
+        (Some(n), Some(r)) => format!("{n} [{r}]"),
+        (Some(n), None) => n.to_string(),
+        (None, Some(r)) => format!("[{r}]"),
+        (None, None) => "Agent".to_string(),
+    })
+}
+
+/// The main conversation's label in Codex's footer.
+pub const CODEX_MAIN_LABEL: &str = "Main [default]";
+
+/// The lines under Codex's input box: its status line (which can wrap) and the key hints.
+fn codex_footer(rows: &[String]) -> Option<&[String]> {
+    // The rule under the input box is the last one on screen.
+    let rule = rows.iter().rposition(|r| {
+        let r = r.trim();
+        r.chars().count() > 20 && r.chars().all(|c| c == '─')
+    })?;
+    let footer = &rows[rule + 1..];
+    (!footer.iter().all(|r| r.trim().is_empty())).then_some(footer)
+}
+
+/// Codex's input box is empty: only then does the footer offer `←` or `?`. Keys sent to
+/// switch agents would otherwise edit what the user is writing.
+pub fn codex_input_empty(rows: &[String]) -> bool {
+    codex_footer(rows).is_some_and(|f| {
+        f.iter()
+            .any(|r| r.contains("← for agents") || r.contains("? for shortcuts"))
+    })
+}
+
+/// The agent the terminal shows, as its footer names it (see [`codex_agent_label`]), with
+/// whitespace removed: a long status line wraps. `None` without sub-agents, where Codex
+/// names none, or while the footer is being redrawn.
+pub fn codex_shown_agent(rows: &[String]) -> Option<String> {
+    let footer = codex_footer(rows)?;
+    // The status line is everything above the hints, its last part the agent.
+    let hints = footer.iter().rposition(|r| !r.trim().is_empty())?;
+    let status = footer[..hints].join(" ");
+    let label = status.rsplit(" · ").next()?;
+    let label: String = label.split_whitespace().collect();
+    let looks_like_agent = label.starts_with('`') && label.ends_with('`') || label.ends_with(']');
+    (looks_like_agent && !label.is_empty()).then_some(label)
+}
+
+/// Whether `shown` (from [`codex_shown_agent`]) is the agent called `label`.
+pub fn codex_is_agent(shown: &str, label: &str) -> bool {
+    let label: String = label.split_whitespace().collect();
+    shown == label
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,5 +1043,94 @@ mod tests {
         let claimed: HashSet<String> = ["aaa".to_string()].into();
         let (id, _) = codex_find_new_rollout(&env, Path::new("/work/api"), 0, &claimed).unwrap();
         assert_eq!(id, "bbb");
+    }
+
+    fn screen(text: &str) -> Vec<String> {
+        text.lines().map(|l| l.trim_end().to_string()).collect()
+    }
+
+    #[test]
+    fn reads_the_footer() {
+        // As a Codex session with sub-agents showed it, the status line wrapped.
+        let main = screen(
+            "• Working (19s • esc to interrupt)\n\
+             \n\
+             ────────────────────────────────────────────────────────────────────────────\n\
+             › Ask Codex to do anything\n\
+             ────────────────────────────────────────────────────────────────────────────\n\
+             \x20 GPT-6.3-Astra persistent · /Volumes/Storage/cache_home/project · Spawn\n\
+             \x20 parallel sleep agents · Main [default]\n\
+             \x20 ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view\n",
+        );
+        assert!(codex_input_empty(&main));
+        assert!(codex_is_agent(
+            &codex_shown_agent(&main).unwrap(),
+            CODEX_MAIN_LABEL
+        ));
+
+        let sub = screen(
+            "› Viewing sub-agent — direct input is disabled\n\
+             ────────────────────────────────────────────────────────────────────────────\n\
+             \x20 GPT-6.3-Astra persistent · /Volumes/Storage/Sites/democms · `/root/models`\n\
+             \x20 ← for agents · ? for shortcuts\n",
+        );
+        assert!(codex_input_empty(&sub));
+        assert_eq!(codex_shown_agent(&sub).as_deref(), Some("`/root/models`"));
+
+        let typing = screen(
+            "────────────────────────────────────────────────────────────────────────────\n\
+             › fix the Main [default] label\n\
+             ────────────────────────────────────────────────────────────────────────────\n\
+             \x20 GPT-6.3-Astra persistent · /work · Hilbert [worker]\n\
+             \x20 tab to queue message                                   esc to interrupt\n",
+        );
+        assert!(!codex_input_empty(&typing));
+        assert_eq!(
+            codex_shown_agent(&typing).as_deref(),
+            Some("Hilbert[worker]")
+        );
+        assert!(codex_is_agent("Hilbert[worker]", "Hilbert [worker]"));
+
+        // Mid-redraw, or no sub-agents (no agent named): nothing to go by.
+        assert!(codex_shown_agent(&main[..5]).is_none());
+        let plain = screen(
+            "────────────────────────────────────────────────────────────────────────────\n\
+             \x20 GPT-6.3-Astra persistent · /work · Fix the login page\n\
+             \x20 ? for shortcuts\n",
+        );
+        assert!(codex_shown_agent(&plain).is_none());
+    }
+
+    #[test]
+    fn labels_agents_like_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = dir.path();
+        let meta = |id: &str, spawn: &str| {
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/w\",\"source\":{{\"subagent\":{{\"thread_spawn\":{{{spawn}}}}}}}}}}}\n"
+            )
+        };
+        let dir2 = h.join(".codex/sessions/2026/12/15");
+        std::fs::create_dir_all(&dir2).unwrap();
+        std::fs::write(
+            dir2.join("rollout-2026-12-15T13-00-00-a1.jsonl"),
+            meta("a1", "\"parent_thread_id\":\"p\",\"agent_nickname\":\"Poincare\",\"agent_path\":\"/root/compat\""),
+        )
+        .unwrap();
+        std::fs::write(
+            dir2.join("rollout-2026-12-15T13-00-00-b2.jsonl"),
+            meta("b2", "\"parent_thread_id\":\"p\",\"agent_nickname\":\"Hilbert\",\"agent_role\":\"worker\""),
+        )
+        .unwrap();
+        let env = UserEnv::from_vars([("HOME", h.to_str().unwrap())]);
+        assert_eq!(
+            codex_agent_label(&env, "a1").as_deref(),
+            Some("`/root/compat`")
+        );
+        assert_eq!(
+            codex_agent_label(&env, "b2").as_deref(),
+            Some("Hilbert [worker]")
+        );
+        assert_eq!(codex_agent_label(&env, "zz"), None);
     }
 }
