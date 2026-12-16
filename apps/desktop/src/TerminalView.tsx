@@ -148,25 +148,36 @@ export function TerminalView({
       // Only a resize makes the agent repaint, and the pty usually already has this size,
       // so nudge it one row smaller and back. The second step waits for the agent to answer
       // the first (or a timeout): Node only reports a resize when the size it reads differs,
-      // so two back-to-back changes could cancel out.
+      // so two back-to-back changes could cancel out. Output only counts as that answer after
+      // REDRAW_SETTLE_MS: OpenCode (opentui) waits 100 ms after a resize before reading the
+      // size, and a running session's spinner draws long before that; restoring on the
+      // spinner's frame left OpenCode reading an unchanged size and never repainting.
+      const REDRAW_SETTLE_MS = 200;
       let onNextOutput: (() => void) | null = null;
       let redrawTimer: ReturnType<typeof setTimeout> | undefined;
+      let settleTimer: ReturnType<typeof setTimeout> | undefined;
       const forceRedraw = () => {
         if (disposed || !liveRef.current || term.rows < 2) return;
         if (resizeTimer) clearTimeout(resizeTimer);
         if (redrawTimer) clearTimeout(redrawTimer);
+        if (settleTimer) clearTimeout(settleTimer);
+        onNextOutput = null;
         const restore = () => {
           onNextOutput = null;
           if (redrawTimer) clearTimeout(redrawTimer);
-          redrawTimer = undefined;
+          if (settleTimer) clearTimeout(settleTimer);
+          redrawTimer = settleTimer = undefined;
           if (!disposed && liveRef.current) void api.resize(sessionId, term.cols, term.rows).catch(() => {});
         };
         void api
           .resize(sessionId, term.cols, term.rows - 1)
           .then(() => {
             if (disposed) return;
-            onNextOutput = restore;
-            redrawTimer = setTimeout(restore, 400);
+            settleTimer = setTimeout(() => {
+              settleTimer = undefined;
+              onNextOutput = restore;
+            }, REDRAW_SETTLE_MS);
+            redrawTimer = setTimeout(restore, REDRAW_SETTLE_MS + 400);
           })
           .catch(() => {});
       };
@@ -326,6 +337,7 @@ export function TerminalView({
         cancelAnimationFrame(frame);
         if (resizeTimer) clearTimeout(resizeTimer);
         if (redrawTimer) clearTimeout(redrawTimer);
+        if (settleTimer) clearTimeout(settleTimer);
         subs.forEach((s) => s.dispose());
         void api.detach(sessionId).catch(() => {});
         term.dispose();

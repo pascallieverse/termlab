@@ -99,6 +99,42 @@ impl ScreenText {
     }
 }
 
+/// The scrollback keeps only the last few MB, so the escapes a full-screen agent sends once
+/// at startup (alternate screen, mouse reporting, bracketed paste) get trimmed off, and a
+/// viewer replaying it would leave the agent unable to see the wheel or pastes. Put them
+/// back: the alternate screen in front when the replay starts inside it, and the current
+/// input modes (as the headless terminal, which saw everything, has them) after it.
+fn with_terminal_modes(snapshot: Vec<u8>, screen: &vt100::Screen) -> Vec<u8> {
+    let starts_in_alternate = match first_alternate_switch(&snapshot) {
+        Some(enters) => !enters,
+        None => screen.alternate_screen(),
+    };
+    let modes = screen.input_mode_formatted();
+    let mut out = Vec::with_capacity(snapshot.len() + modes.len() + 8);
+    if starts_in_alternate {
+        out.extend_from_slice(b"\x1b[?1049h");
+    }
+    out.extend_from_slice(&snapshot);
+    out.extend_from_slice(modes.as_bytes());
+    out
+}
+
+/// Whether the first alternate-screen switch in `bytes` enters it (`Some(true)`) or leaves it.
+fn first_alternate_switch(bytes: &[u8]) -> Option<bool> {
+    const SWITCHES: [&[u8]; 3] = [b"\x1b[?1049", b"\x1b[?1047", b"\x1b[?47"];
+    (0..bytes.len())
+        .filter(|&i| bytes[i] == 0x1b)
+        .find_map(|i| {
+            SWITCHES
+                .iter()
+                .find_map(|s| match bytes[i..].strip_prefix(*s)?.first()? {
+                    b'h' => Some(true),
+                    b'l' => Some(false),
+                    _ => None,
+                })
+        })
+}
+
 fn new_screen(size: TermSize) -> vt100::Parser {
     vt100::Parser::new(nz(size.rows), nz(size.cols), 0)
 }
@@ -298,7 +334,7 @@ impl PtyProcess {
     pub fn attach(&self) -> Attachment {
         let s = self.shared.lock().expect("pty shared lock");
         Attachment {
-            snapshot: s.scrollback.snapshot(),
+            snapshot: with_terminal_modes(s.scrollback.snapshot(), s.screen.screen()),
             events: self.tx.subscribe(),
             exited: s.exited,
             size: Some(s.size),
@@ -426,5 +462,56 @@ fn pty_size(size: TermSize) -> PtySize {
         cols: size.cols,
         pixel_width: 0,
         pixel_height: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen_after(bytes: &[u8]) -> vt100::Parser {
+        let mut p = vt100::Parser::new(nz(24), nz(80), 0);
+        p.process(bytes);
+        p
+    }
+
+    #[test]
+    fn a_trimmed_replay_gets_its_startup_modes_back() {
+        // The agent's startup (alternate screen, SGR mouse, bracketed paste) is no longer in
+        // the scrollback, only later redraws are.
+        let live =
+            screen_after(b"\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?2004hframe one\x1b[Hframe two");
+        let replayed = screen_after(&with_terminal_modes(
+            b"\x1b[Hframe two".to_vec(),
+            live.screen(),
+        ));
+        let s = replayed.screen();
+        assert!(s.alternate_screen());
+        assert_eq!(s.mouse_protocol_mode(), vt100::MouseProtocolMode::AnyMotion);
+        assert_eq!(
+            s.mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+        assert!(s.bracketed_paste());
+    }
+
+    #[test]
+    fn the_alternate_screen_is_entered_only_when_the_replay_starts_inside_it() {
+        let shell = screen_after(b"$ ls\r\n");
+        assert!(
+            !with_terminal_modes(b"$ ls\r\n".to_vec(), shell.screen()).starts_with(b"\x1b[?1049h")
+        );
+        // Left the alternate screen during the replay: it started inside it.
+        let left = b"tui\x1b[?1049l$ ".to_vec();
+        assert!(
+            with_terminal_modes(left.clone(), screen_after(&left).screen())
+                .starts_with(b"\x1b[?1049h")
+        );
+        // Entered it during the replay: it started outside.
+        let entered = b"$ vim\x1b[?1049htui".to_vec();
+        assert!(
+            !with_terminal_modes(entered.clone(), screen_after(&entered).screen())
+                .starts_with(b"\x1b[?1049h")
+        );
     }
 }
