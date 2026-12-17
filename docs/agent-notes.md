@@ -208,6 +208,12 @@ Esc. The label is the description even while the row shows activity.
   `session_<date>_<time>_<id>/` layout is read too. Vibe writes a conversation only once it
   has a message, so a session with no messages can't be resumed.
 - Status: screen heuristics. The live run showed `[Subscription] Pro` in Vibe's banner.
+- Sub-agents (verified against 3.2.4): each gets its own `unified/child-<hex>/` folder with no
+  `meta.json`, so they never count as conversations. Its `listing-summary.json` has
+  `entry.session` with `id`, `parentSessionId`, `title` (usually null), `preview` (the task,
+  often "Task: …"), `status.type` (`idle`, `running`, `blocked` on an approval, `failed`,
+  `archived`), `createdAt` and `updatedAt` in ms. The parent's `meta.json` `child_sessions`
+  stayed empty in the live run, so Termlab looks for children by `parentSessionId`.
 
 ## Antigravity CLI (`agy`)
 
@@ -317,17 +323,31 @@ Read-only, verified against Claude Code 2.1.296 to 2.1.323:
   usage panel opens. Fallback: every `token_count` event in a rollout carries
   `rate_limits.primary` / `.secondary` with `used_percent`, `window_minutes` (300 = 5 hours,
   10080 = a week) and `resets_at` in Unix seconds. Termlab reads the newest rollout.
-- **Mistral Vibe** (3.0.3): the plan's name comes from Vibe's own cache of Mistral's
-  `/api/vibe/whoami` (`~/.vibe/whoami_cache.json`, newest entry, `plan_name`). No usage
-  percentage reaches Vibe. Mistral's documented Admin API has Vibe usage endpoints
-  (`/v1/admin/analytics/vibe/usage/…`), but it is Enterprise-only, needs an admin key and
-  returns token counts. The percentage is only on Mistral's signed-in web page
-  (console.mistral.ai, Code › CLI › View organization usage), which Termlab links to.
-- **Antigravity** (1.5.6): `agy models` answers "Please sign in…" when signed out, which is
-  how Termlab tells. agy passes a `quota` object (per-model buckets with a used percentage
-  and reset time) to a `statusLine` command set through `--settings`; that was seen in the
-  binary and in a signed-out probe of the status-line input, but not yet with a signed-in
-  account, so no percentages are read.
+- **Mistral Vibe** (verified against 3.2.4): asked through `vibe-app-server` (installed
+  next to `vibe`; JSON-RPC over stdio, one message per line, run with
+  `--disable-external-monitoring`): `initialize`, `initialized`, `session/start` with
+  `kind: "ephemeral"` (a throwaway session: never saved, listed or counted) and
+  `agentConfig.cwd`, then `account/read` with that `sessionId`. The answer's `account` has
+  `status` (`ready`, `missing_key`, `unauthorized`, `unavailable`), `plan.title` ("Pro";
+  `plan.name` is Mistral's "INDIVIDUAL") and `budget` (`usagePercentage` of the monthly
+  Vibe Code allowance, `resetAt`, `paygEnabled`). Vibe reads the budget from Mistral's
+  `GET /v1/billing/budget` (`vibe_budget`) with its own key, which lives in the macOS
+  keychain (service `ai.mistral.vibe`); going through Vibe spares Termlab a keychain
+  prompt. `budget` is null on API plans, for members without the
+  `see_org_inference_usage` permission and on self-hosted platforms. About 2 seconds;
+  asked every 5 minutes while a Vibe session is live, and when the usage panel opens.
+  Before 3.2 (no `vibe-app-server`) only the plan is known, from Vibe's cache of
+  `/api/vibe/whoami` (`~/.vibe/whoami_cache.json`, newest entry, `plan_name`).
+- **Antigravity** (verified against 1.5.32, signed in): `agy usage --json` (about 2.5
+  seconds, asks Google) prints one JSON line with `status: "SUCCESS"` and
+  `command.data.groups[]`: each group (`name` "Gemini Models"; its models share the limits)
+  has `buckets[]` with `id`, `name` ("Weekly Limit Remaining"), `window` ("weekly"),
+  `remaining_fraction` (0 = used up) and `reset_time`. Termlab shows `1 - remaining_fraction`
+  as the percentage used; a lone weekly bucket is "Current week", several are named after
+  their group. No plan name is given. Asked every 5 minutes while an Antigravity session is
+  live, and when the usage panel opens. When it gives no quota (signed out, or an agy
+  before `usage`), `agy models` tells signed in from signed out: it answers "Please sign
+  in…" when signed out.
 - **Sub-agent steps**: a Claude sub-agent's transcript marks every line `isSidechain`; a
   Codex sub-agent's rollout is read only if its `parent_thread_id` is the session's.
 

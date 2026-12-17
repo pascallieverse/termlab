@@ -6,8 +6,8 @@ import { api, type AgentId, type PlanUsage, type UsageWindow } from "./api";
 // The subscription plans, in the top bar: for each agent, whether it's connected, its plan,
 // and how much of each limit is used where the service reports that. The agents themselves
 // are asked: Claude Code answers a usage request (and reports through its status line),
-// Codex's app server answers a rate-limit request, Vibe's own account cache gives its plan,
-// and Antigravity says whether it's signed in.
+// Codex's app server answers a rate-limit request, Vibe's app server reports its plan and
+// monthly budget, and `agy usage` gives Antigravity's weekly quota.
 
 const POLL_MS = 20_000;
 /** Older than this, the numbers are shown as possibly out of date. */
@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   seven_day_opus: "Current week (Opus)",
   seven_day_sonnet: "Current week (Sonnet)",
   spend_limit: "Spend limit",
+  month: "Current month",
 };
 
 /** Where a service shows usage itself, for agents whose numbers Termlab can't get. */

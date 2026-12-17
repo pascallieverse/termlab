@@ -490,8 +490,8 @@ export function install() {
             windows: [{ id: "seven_day", label: null, usedPercentage: 0, resetsAt: Date.now() + 7 * 24 * 3_600_000 }],
           },
           {
-            agent: "vibe", connected: true, plan: "Individual", updatedAt: Date.now() - 30_000, windows: [],
-            note: null,
+            agent: "vibe", connected: true, plan: "Pro", updatedAt: Date.now() - 30_000, note: null,
+            windows: [{ id: "month", label: "Current month", usedPercentage: 4, resetsAt: Date.now() + 14 * 24 * 3_600_000 }],
           },
           {
             agent: "antigravity", connected: false, plan: null, updatedAt: Date.now() - 30_000, windows: [],

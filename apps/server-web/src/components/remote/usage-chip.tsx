@@ -18,6 +18,7 @@ const LABELS: Record<string, string> = {
     seven_day_opus: 'Current week (Opus)',
     seven_day_sonnet: 'Current week (Sonnet)',
     spend_limit: 'Spend limit',
+    month: 'Current month',
 };
 
 function label(w: UsageWindow, agent: string): string {
