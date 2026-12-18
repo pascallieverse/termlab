@@ -31,9 +31,28 @@ type ServerMessage =
     | { type: 'session.start_result'; machine_id: number; request_id: string | null; id: string | null; error: string | null }
     | { type: 'output'; id: string; data: string; snapshot: boolean; cols: number | null; rows: number | null }
     | { type: 'watch'; id: string; live: boolean }
+    | { type: 'upload.saved'; id: string; upload: string; paste: string | null; error: string | null }
     | { type: 'heartbeat' }
     | { type: 'updates.updated'; updates: Updates }
     | { type: 'system.updated'; machine_id: number; memoryTotal: number; sample: SystemSample; sessions: SessionShare[] | null };
+
+/** Files pasted into a terminal: the largest the machine takes, and the piece sent at a time. */
+const UPLOAD_MAX = 25 * 1024 * 1024;
+const UPLOAD_CHUNK = 384 * 1024;
+
+function uploadId(): string {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function base64Of(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+        reader.onerror = () => reject(new Error('The file couldn’t be read.'));
+        reader.readAsDataURL(blob);
+    });
+}
 
 /** How far back the system monitor's charts go, with a little to spare. */
 const SYSTEM_HISTORY_MS = 135_000;
@@ -71,6 +90,9 @@ type Live = {
     /** Opens a terminal view: the machine streams it while at least one view is open. */
     watch: (id: string, listener: TerminalListener) => () => void;
     input: (id: string, data: string) => void;
+    /** Sends a file pasted or dropped into a session's terminal to its machine (0.2.35+), which
+     *  saves it; resolves with the text to paste there (its quoted path). Throws with why not. */
+    upload: (id: string, file: Blob, name: string) => Promise<string>;
     /** Gives a watched session this view's terminal size; null hands it back to Termlab's. */
     resize: (id: string, size: { cols: number; rows: number } | null) => void;
     /** Saves a project's notes on its machine; false (after a toast) when that failed. */
@@ -115,6 +137,8 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     const [system, setSystem] = useState<Record<number, MachineSystem>>({});
     const [updates, setUpdates] = useState<Updates | null>(null);
     /** System monitors on screen, and what the server was last told. */
+    /** Files on their way to a machine, by upload id, until it says they're saved. */
+    const uploads = useRef(new Map<string, { resolve: (paste: string) => void; reject: (e: Error) => void }>());
     const monitors = useRef(0);
     const monitorSent = useRef(false);
     /** Session starts waiting for the machine's answer, by request id. */
@@ -370,6 +394,14 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
                     case 'watch':
                         listeners.current.get(msg.id)?.forEach((l) => l({ type: 'watch', live: msg.live }));
                         break;
+                    case 'upload.saved': {
+                        const waiting = uploads.current.get(msg.upload);
+                        if (!waiting) break;
+                        uploads.current.delete(msg.upload);
+                        if (msg.paste) waiting.resolve(msg.paste);
+                        else waiting.reject(new Error(msg.error ?? 'The computer didn’t save the file.'));
+                        break;
+                    }
                 }
             };
 
@@ -415,6 +447,43 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     );
 
     const input = useCallback((id: string, data: string) => send({ type: 'input', id, data }), [send]);
+    const upload = useCallback(async (id: string, file: Blob, name: string): Promise<string> => {
+        if (file.size > UPLOAD_MAX) {
+            throw new Error(`${name} is larger than ${UPLOAD_MAX / 1024 / 1024} MB.`);
+        }
+        const ws = socket.current;
+        const gone = () => socket.current !== ws || !ws || ws.readyState !== WebSocket.OPEN;
+        if (gone()) throw new Error('Not connected to the server.');
+        const key = uploadId();
+        let timer = 0;
+        const saved = new Promise<string>((resolve, reject) => {
+            const done = <T,>(f: (v: T) => void) => (v: T) => {
+                window.clearTimeout(timer);
+                f(v);
+            };
+            uploads.current.set(key, { resolve: done(resolve), reject: done(reject) });
+        });
+        try {
+            for (let seq = 0, at = 0; seq === 0 || at < file.size; seq++, at += UPLOAD_CHUNK) {
+                const data = await base64Of(file.slice(at, at + UPLOAD_CHUNK));
+                if (gone()) throw new Error('The connection to the server dropped. Try again.');
+                ws!.send(JSON.stringify({ type: 'upload', id, upload: key, name, seq, data, last: at + UPLOAD_CHUNK >= file.size }));
+                // Don't queue the whole file in the browser: let the socket drain first.
+                while (ws!.bufferedAmount > 4 * UPLOAD_CHUNK && !gone()) {
+                    await new Promise((r) => window.setTimeout(r, 25));
+                }
+            }
+        } catch (e) {
+            uploads.current.delete(key);
+            throw e;
+        }
+        timer = window.setTimeout(() => {
+            const waiting = uploads.current.get(key);
+            uploads.current.delete(key);
+            waiting?.reject(new Error('The computer didn’t answer. Is Termlab up to date there?'));
+        }, 60_000);
+        return saved;
+    }, []);
     const resize = useCallback(
         (id: string, size: { cols: number; rows: number } | null) =>
             send(size ? { type: 'resize', id, cols: size.cols, rows: size.rows } : { type: 'resize', id, release: true }),
@@ -519,8 +588,8 @@ export function LiveProvider({ children, onSignedOut }: { children: ReactNode; o
     );
 
     const value = useMemo<Live>(
-        () => ({ connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject }),
-        [connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, resize, saveNotes, startSession, moveProject],
+        () => ({ connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, upload, resize, saveNotes, startSession, moveProject }),
+        [connection, loaded, sessions, machines, notes, usage, projects, system, showMonitor, updates, pending, reload, act, answer, watch, input, upload, resize, saveNotes, startSession, moveProject],
     );
 
     return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

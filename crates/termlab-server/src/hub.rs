@@ -387,6 +387,11 @@ impl Hub {
         )
     }
 
+    /// A chunk of a file a watching browser pasted into the session.
+    pub fn upload(&self, conn: u64, session: &str, msg: &Value) -> bool {
+        self.relay_from_watcher(conn, session, msg)
+    }
+
     /// The terminal size a watching browser wants (None: it lets go, the app's size returns).
     pub fn resize(&self, conn: u64, session: &str, size: Option<(u16, u16)>) -> bool {
         let msg = match size {

@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useToast } from '@/components/el/toast';
 import { TERMINAL_THEMES, useAppearance, type Appearance } from '@/lib/appearance';
 import { useLive } from '@/live/LiveProvider';
 
@@ -15,12 +16,81 @@ function decode(base64: string): Uint8Array {
     return bytes;
 }
 
-function encode(text: string): string {
-    const bytes = new TextEncoder().encode(text);
-    let bin = '';
-    bytes.forEach((b) => (bin += String.fromCharCode(b)));
+/** Bytes per input message: the server takes 64 KiB of base64, so long pastes go in pieces. */
+const INPUT_CHUNK = 32 * 1024;
 
-    return btoa(bin);
+function encode(text: string): string[] {
+    const bytes = new TextEncoder().encode(text);
+    const out: string[] = [];
+    for (let i = 0; i < bytes.length; i += INPUT_CHUNK) {
+        let bin = '';
+        bytes.subarray(i, i + INPUT_CHUNK).forEach((b) => (bin += String.fromCharCode(b)));
+        out.push(btoa(bin));
+    }
+
+    return out;
+}
+
+const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+
+/**
+ * Copy and paste keys off macOS (where ⌘C and ⌘V already work). xterm turns Ctrl+C and Ctrl+V
+ * into ^C and ^V for the program, so the browser never copied or pasted. As in Windows
+ * Terminal: Ctrl+V and Ctrl+Shift+V paste, Ctrl+C copies while text is selected (and is ^C
+ * otherwise), Ctrl+Shift+C copies. Returning false leaves the key to the browser, whose
+ * copy and paste events xterm handles.
+ */
+function clipboardKeys(t: Terminal) {
+    return (e: KeyboardEvent): boolean => {
+        if (IS_MAC || !e.ctrlKey || e.altKey || e.metaKey) return true;
+        const key = e.key.toLowerCase();
+        if (key === 'v') return false;
+        if (key === 'c' && (e.shiftKey || t.hasSelection())) {
+            if (e.type === 'keydown' && t.hasSelection()) {
+                e.preventDefault();
+                const text = t.getSelection();
+                // The next Ctrl+C interrupts again.
+                const done = () => t.clearSelection();
+                const viaEvent = () => {
+                    // Without the clipboard API (a page not on https): the copy event, which xterm fills.
+                    document.execCommand('copy');
+                    done();
+                };
+                if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(text).then(done, viaEvent);
+                else viaEvent();
+            }
+            return false;
+        }
+        return true;
+    };
+}
+
+/** The files a paste carries, unless it's text that came with a picture of itself (a spreadsheet's cells). */
+function pastedFiles(data: DataTransfer | null): File[] {
+    const files = Array.from(data?.files ?? []);
+    if (!files.length) return [];
+    const text = data?.getData('text/plain') ?? '';
+    // A file copied in Finder or Explorer comes with its name as text.
+    return !text || files.some((f) => f.name && text.includes(f.name)) ? files : [];
+}
+
+/** Clipboard images come as "image.png" (or nameless): give them a name worth reading. */
+function uploadName(f: File): string {
+    if (f.name && f.name !== 'image.png') return f.name;
+    const ext = (f.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'png';
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `pasted-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
+}
+
+/** OSC 52's base64 text (programs copy this way: Claude Code, tmux, Neovim) as a string. */
+function decodeOsc52(payload: string): string | null {
+    try {
+        const bin = atob(payload);
+        return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+    } catch {
+        return null;
+    }
 }
 
 const FONT = '"JetBrains Mono", Menlo, monospace';
@@ -227,14 +297,18 @@ export function LiveTerminal({
     preview,
     interactive,
     canResize,
+    canUpload,
 }: {
     sessionId: string;
     preview: string[];
     interactive: boolean;
     /** The machine's Termlab takes a viewer's size (0.2.9+); otherwise Termlab's size is kept. */
     canResize: boolean;
+    /** The machine's Termlab saves files pasted here (0.2.35+). */
+    canUpload: boolean;
 }) {
     const live = useLive();
+    const toast = useToast();
     const chosen = useAppearance();
     const appearance = useMemo(
         () => (canResize || chosen.terminalSize === 'app' ? chosen : { ...chosen, terminalSize: 'app' as const }),
@@ -242,6 +316,8 @@ export function LiveTerminal({
     );
     const coarse = useCoarsePointer();
     const box = useRef<HTMLDivElement>(null);
+    const frame = useRef<HTMLDivElement>(null);
+    const picker = useRef<HTMLInputElement>(null);
     const term = useRef<Terminal | null>(null);
     const fitAddon = useRef<FitAddon | null>(null);
     const streaming = useRef(false);
@@ -251,10 +327,52 @@ export function LiveTerminal({
     const stick = useRef(true);
     const interactiveRef = useRef(interactive);
     const appearanceRef = useRef(appearance);
+    /** A snapshot is being drawn: copies (OSC 52) in it are old, not new. */
+    const replaying = useRef(false);
     const [isLive, setLive] = useState(false);
+    const [sending, setSending] = useState(0);
 
     interactiveRef.current = interactive;
     appearanceRef.current = appearance;
+
+    /** Text typed or pasted into the session, in pieces the server takes. */
+    const sendText = (text: string) => {
+        if (!interactiveRef.current || !streaming.current) return false;
+        for (const part of encode(text)) live.input(sessionId, part);
+        return true;
+    };
+
+    /**
+     * Files pasted or dropped here (a screenshot, an image from a page): the browser's
+     * clipboard isn't the computer's, so the agent can't read them itself. They're saved on the
+     * computer and their paths pasted, the way a file dropped on a local terminal is; Claude
+     * Code, Codex and others attach images pasted that way.
+     */
+    const pasteFiles = async (files: File[]) => {
+        if (!files.length || !interactiveRef.current || !streaming.current) return;
+        if (!canUpload) {
+            toast.error('Update Termlab on this computer to paste images and files here.');
+            return;
+        }
+        setSending((n) => n + 1);
+        try {
+            for (const f of files) {
+                try {
+                    const text = await live.upload(sessionId, f, uploadName(f));
+                    // As a paste (bracketed when the program asks), so agents can tell it from typing.
+                    term.current?.paste(text);
+                    stick.current = true;
+                } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'The file wasn’t sent.');
+                }
+            }
+        } finally {
+            setSending((n) => n - 1);
+            term.current?.focus();
+        }
+    };
+    const pasteFilesRef = useRef(pasteFiles);
+    pasteFilesRef.current = pasteFiles;
 
     /** The size this view last gave the session (null: Termlab's window has it). */
     const claimed = useRef<{ cols: number; rows: number } | null>(null);
@@ -355,10 +473,23 @@ export function LiveTerminal({
             lineHeight: a.terminalLineHeight,
             scrollback: 5000,
             theme: theme(a),
+            // Agents that take the mouse (Claude Code's full-screen view) still let you select
+            // text: Option-drag on a Mac (Shift-drag elsewhere, xterm's default).
+            macOptionClickForcesSelection: true,
         });
         const fit = new FitAddon();
         t.loadAddon(fit);
         t.open(b);
+        t.attachCustomKeyEventHandler(clipboardKeys(t));
+        // Programs copy to "the clipboard" with OSC 52: here that's this browser's, not the
+        // computer's. Reading it back ("?") isn't answered: output could steal it.
+        const osc52 = t.parser.registerOscHandler(52, (data) => {
+            const payload = data.slice(data.indexOf(';') + 1);
+            if (replaying.current || payload === '?' || !document.hasFocus()) return true;
+            const text = decodeOsc52(payload);
+            if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+            return true;
+        });
         term.current = t;
         fitAddon.current = fit;
         stick.current = true;
@@ -378,8 +509,45 @@ export function LiveTerminal({
 
         const stopSwipe = swipeToScroll(b, t);
 
+        // Pasted images and files (capture: before xterm, which pastes text only).
+        const onPaste = (e: ClipboardEvent) => {
+            const files = pastedFiles(e.clipboardData);
+            if (!files.length) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            void pasteFilesRef.current(files);
+        };
+        b.addEventListener('paste', onPaste, true);
+
+        // Dropped files, the same way.
+        const f = frame.current;
+        const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+        const onDragOver = (e: DragEvent) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+            f?.classList.add('is-drop-target');
+        };
+        const onDragLeave = (e: DragEvent) => {
+            if (!f?.contains(e.relatedTarget as Node | null)) f?.classList.remove('is-drop-target');
+        };
+        const onDrop = (e: DragEvent) => {
+            f?.classList.remove('is-drop-target');
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            void pasteFilesRef.current(Array.from(e.dataTransfer?.files ?? []));
+        };
+        f?.addEventListener('dragover', onDragOver);
+        f?.addEventListener('dragleave', onDragLeave);
+        f?.addEventListener('drop', onDrop);
+
         return () => {
             stopSwipe();
+            osc52.dispose();
+            b.removeEventListener('paste', onPaste, true);
+            f?.removeEventListener('dragover', onDragOver);
+            f?.removeEventListener('dragleave', onDragLeave);
+            f?.removeEventListener('drop', onDrop);
             observer.disconnect();
             b.removeEventListener('scroll', onScroll);
             t.dispose();
@@ -447,7 +615,9 @@ export function LiveTerminal({
                     if (event.cols && event.rows) t.resize(event.cols, event.rows);
                     streaming.current = true;
                     setLive(true);
+                    replaying.current = true;
                     t.write(decode(event.data), () => {
+                        replaying.current = false;
                         claimed.current = null;
                         layout();
                         claim(true);
@@ -460,13 +630,15 @@ export function LiveTerminal({
             }
             streaming.current = true;
             setLive(true);
-            t.write(decode(event.data), toBottom);
+            replaying.current = !!event.snapshot;
+            t.write(decode(event.data), () => {
+                replaying.current = false;
+                toBottom();
+            });
         });
 
         const keys = term.current?.onData((data) => {
-            if (interactiveRef.current && streaming.current) {
-                live.input(sessionId, encode(data));
-            }
+            sendText(data);
         });
         // Mouse reports in the old X10 format: one byte per character.
         const bytes = term.current?.onBinary((data) => {
@@ -498,16 +670,18 @@ export function LiveTerminal({
     }, [sessionId]);
 
     const send = (seq: string) => {
-        if (interactive && streaming.current) {
-            live.input(sessionId, encode(seq));
-            stick.current = true;
-        }
+        if (sendText(seq)) stick.current = true;
     };
 
     return (
         <div className="flex min-h-0 flex-1 flex-col">
-            <div className="relative min-h-[200px] flex-1 overflow-hidden" style={{ background: theme(appearance).background }}>
+            <div ref={frame} className="term-frame relative min-h-[200px] flex-1 overflow-hidden" style={{ background: theme(appearance).background }}>
                 <div ref={box} className="term-box" aria-label="Session terminal" role="region" />
+                {sending > 0 && (
+                    <span role="status" className="pointer-events-none absolute right-3 bottom-2.5 rounded-full border border-outline-strong bg-term px-2 py-0.5 text-[11px] text-dim">
+                        Sending to the computer…
+                    </span>
+                )}
                 {!isLive && (
                     <span className="pointer-events-none absolute top-2.5 right-3 rounded-full border border-outline-strong bg-term px-2 py-0.5 text-[11px] text-dim">
                         {interactive ? 'Waiting for the machine · last reported lines' : 'Machine offline · last reported lines'}
@@ -529,6 +703,30 @@ export function LiveTerminal({
                             <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
                         </svg>
                     </button>
+                    <button
+                        type="button"
+                        className="key"
+                        aria-label="Attach an image or file"
+                        title="Attach an image or file: its path is pasted into the session"
+                        disabled={!isLive}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onClick={() => picker.current?.click()}
+                    >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                        </svg>
+                    </button>
+                    <input
+                        ref={picker}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={(e) => {
+                            const files = Array.from(e.currentTarget.files ?? []);
+                            e.currentTarget.value = '';
+                            void pasteFiles(files);
+                        }}
+                    />
                     {KEYS.map((k) => (
                         <button
                             key={k.label}

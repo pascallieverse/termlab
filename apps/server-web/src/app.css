@@ -1071,6 +1071,16 @@
         scrollbar-width: thin;
         scrollbar-color: #2a2e35 transparent;
     }
+    /* A file dragged over the terminal (live-terminal.tsx): dropping pastes it. */
+    .term-frame.is-drop-target::after {
+        content: '';
+        position: absolute;
+        inset: 4px;
+        z-index: 10;
+        pointer-events: none;
+        border: 2px dashed var(--color-link);
+        border-radius: 8px;
+    }
     .key-bar {
         display: flex;
         gap: 6px;

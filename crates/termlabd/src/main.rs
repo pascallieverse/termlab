@@ -9,6 +9,7 @@
 
 mod awake;
 mod remote;
+mod upload;
 
 use std::path::PathBuf;
 use std::sync::Arc;

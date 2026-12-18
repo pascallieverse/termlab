@@ -334,6 +334,8 @@ impl Bridge {
         let mut forwarders: HashMap<SessionId, JoinHandle<()>> = HashMap::new();
         // Sessions a browser resized: the size before (to give back) and the size it set.
         let mut held: HashMap<SessionId, (Option<TermSize>, TermSize)> = HashMap::new();
+        // Files a browser pastes or drops into a terminal (upload.rs).
+        let mut uploads = crate::upload::Uploads::for_user(&self.data_dir);
         let mut dirty: HashMap<SessionId, Instant> = HashMap::new();
         let mut flush = tokio::time::interval(FLUSH_TICK);
         let mut ping = tokio::time::interval(PING);
@@ -383,6 +385,11 @@ impl Bridge {
                         },
                         "input" => if let (Some(id), Some(bytes)) = (id, m["data"].as_str().and_then(|d| B64.decode(d).ok())) {
                             let _ = self.tl.write(id, bytes);
+                        },
+                        "upload" => if let (Some(id), Some(upload)) = (id, m["upload"].as_str())
+                            && let Some(reply) = self.receive_upload(&mut uploads, id, upload, &m)
+                        {
+                            send(&mut sink, reply).await?;
                         },
                         "project.move" => self.move_project(&m),
                         "screen.open" => self.open_screen(cfg, &m, out_tx.clone()),
@@ -569,6 +576,38 @@ impl Bridge {
             .map(SessionId)
             .collect();
         send(sink, json!({ "type": "snapshot", "sessions": views })).await
+    }
+
+    /// A chunk of a file a browser pasted into a session's terminal. Returns the answer for the
+    /// browser once the file is saved (the path to paste) or failed; nothing while it's coming.
+    fn receive_upload(
+        &self,
+        uploads: &mut crate::upload::Uploads,
+        id: SessionId,
+        upload: &str,
+        m: &Value,
+    ) -> Option<Value> {
+        let seq = m["seq"].as_u64().unwrap_or(0);
+        let reply = |field: &str, value: String| json!({ "type": "upload.saved", "id": id.to_string(), "upload": upload, field: value });
+        if seq == 0 && self.tl.session(id).is_err() {
+            return Some(reply("error", "The session is gone.".into()));
+        }
+        let Some(bytes) = m["data"].as_str().and_then(|d| B64.decode(d).ok()) else {
+            return Some(reply(
+                "error",
+                "The file arrived damaged. Try again.".into(),
+            ));
+        };
+        let name = m["name"].as_str().unwrap_or("file");
+        let last = m["last"].as_bool().unwrap_or(false);
+        match uploads.chunk(upload, name, seq, &bytes, last) {
+            crate::upload::Outcome::More => None,
+            crate::upload::Outcome::Saved(path) => {
+                tracing::info!(path = %path.display(), "remote: file pasted into a session");
+                Some(reply("paste", crate::upload::paste_text(&path)))
+            }
+            crate::upload::Outcome::Failed(e) => Some(reply("error", e)),
+        }
     }
 
     /// A browser let go of a session's size: the app's size returns, unless the app (or

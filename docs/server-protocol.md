@@ -312,6 +312,8 @@ Server → browser:
 - `{ "type": "session.start_result", "machine_id": 1, "request_id": "…", "id": "…"|null, "error": "…"|null }`
 - `{ "type": "output", "id": "…", "data": "<base64>", "snapshot": true|false, "cols": 120|null, "rows": 32|null }`.
   A snapshot resets the terminal: resize to `cols`×`rows` (when given), clear, then write.
+- `{ "type": "upload.saved", "id": "…", "upload": "…", "paste": "…"|null, "error": "…"|null }`: the
+  answer to `upload`, to every page watching the session; only the one that sent it pastes `paste`.
 - `{ "type": "watch", "id": "…", "live": true|false }`. Whether the machine is streaming
   that terminal now.
 - `{ "type": "system.updated", "machine_id": 1, "memoryTotal": n, "sample": SystemSample, "sessions": SessionShare[] | null }`:
@@ -328,7 +330,11 @@ Server → browser:
 
 Browser → server:
 - `{ "type": "watch", "id": "…", "on": true|false }`: open or close a terminal view.
-- `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes for a watched terminal.
+- `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes for a watched terminal,
+  at most 64 KiB of base64 per message (longer ones are dropped: split a long paste).
+- `{ "type": "upload", "id": "…", "upload": "<uuid>", "name": "shot.png", "seq": 0, "data": "<base64>", "last": bool }`:
+  a file pasted or dropped into a watched terminal, in chunks of at most 512 KiB of base64,
+  `seq` counting from 0 (0.2.35+).
 - `{ "type": "resize", "id": "…", "cols": 100, "rows": 30 }`: give a watched session this view's
   size (20–500 × 5–300); `{ "type": "resize", "id": "…", "release": true }` hands it back.
 - `{ "type": "monitor", "on": true|false }`: this page shows a system monitor now (and can be
@@ -451,6 +457,8 @@ Machine → server:
   or `{ …, "error": "…" }`: the answer to `label.create`.
 - `{ "type": "started", "request_id": "…", "id": "…" }` / `{ "type": "start_failed", "request_id": "…", "error": "…" }`
 - `{ "type": "output", "id": "…", "data": "<base64>", "snapshot": bool, "cols": n|null, "rows": n|null }`
+- `{ "type": "upload.saved", "id": "…", "upload": "…", "paste": "…" }` or `{ …, "error": "…" }`: an
+  `upload` is complete (`paste` is its path, quoted for the computer's shell) or failed. (0.2.35+)
 
 Server → machine:
 - `{ "type": "command", "id": "<uuid>", "command": "answer" | "message" | "stop" | "hold" | "unhold" | "rename" | "restart" | "fork" | "remove", "session_id": "…", "data": { "choice"?: ApprovalChoice, "text"?: string, "title"?: string } }`.
@@ -459,6 +467,9 @@ Server → machine:
 - `{ "type": "system.watch", "on": bool }`: a page shows the system monitor (sent on connect
   too), or none does any more. While on, Termlab 0.2.30+ sends `system` every 2 s.
 - `{ "type": "input", "id": "…", "data": "<base64>" }`: keystrokes from a viewer.
+- `{ "type": "upload", "id": "…", "upload": "…", "name": "…", "seq": n, "data": "<base64>", "last": bool }`:
+  a chunk of a file a viewer pasted. Termlab 0.2.35+ saves it (25 MB at most, kept for 3 days)
+  and answers with `upload.saved`; older ones ignore it.
 - `{ "type": "resize", "id": "…", "cols": n, "rows": n }` / `{ …, "release": true }`: a viewer's
   size for the pty. Termlab gives the app's size back on release, when the last viewer stops
   watching, or when the connection drops, unless the app resized it meanwhile. (0.2.9+)

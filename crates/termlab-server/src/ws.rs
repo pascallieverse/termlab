@@ -33,6 +33,8 @@ const STABLE_AFTER: Duration = Duration::from_secs(5 * 60);
 const MAX_MESSAGE: usize = 1 << 20;
 /// Terminal bytes per output message (base64), generously above what termlabd sends.
 const MAX_OUTPUT_B64: usize = 256 * 1024;
+/// A chunk of a file pasted into a terminal (the page sends 384 KiB at a time).
+const MAX_UPLOAD_CHUNK_B64: usize = 512 * 1024;
 
 pub fn routes() -> Router<AppRef> {
     Router::new()
@@ -373,6 +375,25 @@ fn handle_machine(app: &AppRef, machine: i64, text: &str) {
                 &json!({ "type": "usage.updated", "machine_id": machine, "usage": usage }),
             );
         }
+        "upload.saved" => {
+            // To the page that pasted the file (it knows its upload id): the path to paste,
+            // or why it failed.
+            let (Some(id), Some(upload)) = (
+                msg["id"].as_str(),
+                msg["upload"].as_str().filter(|u| u.len() <= 64),
+            ) else {
+                return;
+            };
+            app.hub.output(
+                machine,
+                &json!({
+                    "type": "upload.saved", "id": id, "upload": upload,
+                    // A cut path would paste the wrong file: leave out what's too long.
+                    "paste": msg["paste"].as_str().filter(|s| s.len() <= 4096),
+                    "error": msg["error"].as_str().map(|s| clip(s, 300)),
+                }),
+            );
+        }
         "output" => {
             let (Some(id), Some(data)) = (msg["id"].as_str(), msg["data"].as_str()) else {
                 return;
@@ -448,6 +469,11 @@ struct BrowserMsg {
     cols: Option<u16>,
     rows: Option<u16>,
     release: Option<bool>,
+    /// A file pasted into a terminal, in chunks: its id, name, chunk number and the last one.
+    upload: Option<String>,
+    name: Option<String>,
+    seq: Option<u64>,
+    last: Option<bool>,
 }
 
 async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
@@ -482,6 +508,19 @@ async fn browser_socket(app: AppRef, web_session: i64, socket: WebSocket) {
                         "input" => {
                             if let Some(data) = m.data.filter(|d| d.len() <= 64 * 1024) {
                                 app.hub.input(conn, &id, &data);
+                            }
+                        }
+                        "upload" => {
+                            if let (Some(upload), Some(data), Some(seq)) = (m.upload, m.data, m.seq)
+                                && (8..=64).contains(&upload.len())
+                                && upload.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                                && data.len() <= MAX_UPLOAD_CHUNK_B64
+                            {
+                                let name = clip(m.name.as_deref().unwrap_or("file"), 200);
+                                app.hub.upload(conn, &id, &json!({
+                                    "type": "upload", "id": id, "upload": upload, "name": name,
+                                    "seq": seq, "data": data, "last": m.last.unwrap_or(false),
+                                }));
                             }
                         }
                         "resize" => {
