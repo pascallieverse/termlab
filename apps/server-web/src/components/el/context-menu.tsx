@@ -8,6 +8,8 @@ export type MenuItem =
           disabled?: boolean;
           /** Shown as the item's tooltip, e.g. why it's disabled. */
           hint?: string;
+          /** Shown on the right, e.g. "Esc". */
+          shortcut?: string;
       }
     | 'separator';
 
@@ -120,7 +122,8 @@ function Menu({ menu, onClose }: { menu: OpenMenu; onClose: () => void }) {
                             item.onSelect();
                         }}
                     >
-                        {item.label}
+                        <span className="flex-1">{item.label}</span>
+                        {item.shortcut && <span className="context-shortcut font-mono">{item.shortcut}</span>}
                     </button>
                 ),
             )}

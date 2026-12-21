@@ -353,6 +353,11 @@
     .context-item.danger {
         color: var(--color-bad);
     }
+    .context-shortcut {
+        margin-left: 24px;
+        font-size: 11px;
+        color: var(--color-faint);
+    }
     .context-sep {
         height: 1px;
         margin: 4px 6px;
@@ -707,6 +712,33 @@
     .session-row.is-selected {
         background: var(--color-selected);
         border-color: var(--color-selected-border);
+    }
+    /* Ticked for a bulk action (Ctrl/⌘-click, Shift-click). */
+    .session-row.is-picked,
+    .session-row.is-picked:hover {
+        background: color-mix(in srgb, var(--color-amber) 13%, transparent);
+        border-color: color-mix(in srgb, var(--color-amber) 40%, transparent);
+    }
+    .pick-mark {
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--color-amber);
+        color: var(--color-amber-ink);
+    }
+    .pick-bar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 8px 6px 8px 12px;
+        border-top: 1px solid var(--color-line);
+        font-size: 12px;
+        color: var(--color-dim);
+        white-space: nowrap;
     }
     .row-text {
         display: flex;

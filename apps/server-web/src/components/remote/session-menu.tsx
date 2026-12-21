@@ -2,11 +2,20 @@ import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react
 import { Button } from '@/components/el/button';
 import { useContextMenu, type MenuItem } from '@/components/el/context-menu';
 import { Dialog } from '@/components/el/dialog';
+import { useToast } from '@/components/el/toast';
 import { useLive } from '@/live/LiveProvider';
 import { agentName } from '@/lib/format';
 import type { RemoteSession } from '@/types';
 
 type Confirm = { title: string; body: string; action: string; run: () => void };
+
+/** "1 session", "3 sessions". */
+export function countSessions(n: number): string {
+    return `${n} session${n === 1 ? '' : 's'}`;
+}
+
+/** Where sessions can be ticked for a bulk action (the sidebar): ticks this one. */
+type PickOpts = { picking: boolean; onPick: () => void };
 
 /** Whether its process runs; from older Termlabs (no `live`), guessed from the status. */
 export function isLive(s: RemoteSession): boolean {
@@ -20,12 +29,98 @@ export function isLive(s: RemoteSession): boolean {
  */
 export function useSessionMenu(open: (s: RemoteSession) => void) {
     const live = useLive();
+    const toast = useToast();
     const menu = useContextMenu();
     const [renaming, setRenaming] = useState<RemoteSession | null>(null);
     const [title, setTitle] = useState('');
     const [confirm, setConfirm] = useState<Confirm | null>(null);
 
-    const items = (s: RemoteSession): MenuItem[] => {
+    const online = (s: RemoteSession) => live.machines.find((x) => x.id === s.machine_id)?.online ?? false;
+    /** The ones that can be acted on: machine online, nothing already in flight. */
+    const actionable = (list: RemoteSession[]) => list.filter((s) => online(s) && !live.pending[s.id]);
+
+    /** Runs `action` on each, then says how it went (failures already have their own toast). */
+    const bulk = async (done: string, list: RemoteSession[], action: 'stop' | 'remove', label: string) => {
+        const ok = await Promise.all(list.map((s) => live.act(s, action, {}, label)));
+        const failed = ok.filter((x) => !x).length;
+        if (failed === 0) toast.success(`${done} ${countSessions(list.length)}`);
+        else if (failed < list.length) toast.info(`${done} ${list.length - failed} of ${countSessions(list.length)}`);
+    };
+
+    /** Stops the running ones among `list`; asks first when some of them are mid-turn. */
+    const stopMany = (list: RemoteSession[]) => {
+        const targets = actionable(list).filter(isLive);
+        if (targets.length === 0) return;
+        const stop = () => void bulk('Stopped', targets, 'stop', 'Stopping…');
+        const busy = targets.filter((s) => s.status === 'running').length;
+        if (busy === 0) return stop();
+        const who = busy === targets.length ? (busy === 1 ? 'It is' : 'They are') : `${busy} of them ${busy === 1 ? 'is' : 'are'}`;
+        setConfirm({
+            title: `Stop ${countSessions(targets.length)}?`,
+            body: `${who} working right now, and work in progress stops. The conversations stay in Termlab and can be resumed.`,
+            action: targets.length === 1 ? 'Stop session' : 'Stop sessions',
+            run: stop,
+        });
+    };
+
+    /** Removes `list` from Termlab after asking, stopping the ones that still run. */
+    const removeMany = (list: RemoteSession[], onDone?: () => void) => {
+        // Removing needs a Termlab that reports `live` (0.2.30 or later).
+        const targets = actionable(list).filter((s) => s.live != null);
+        if (targets.length === 0) return;
+        const running = targets.filter(isLive).length;
+        const one = targets.length === 1;
+        const still =
+            running === 0
+                ? ''
+                : ` ${running === targets.length ? (one ? 'It is' : 'They are') : `${running} of them ${running === 1 ? 'is' : 'are'}`} still running and will be stopped.`;
+        setConfirm({
+            title: running > 0 ? `Stop and remove ${countSessions(targets.length)}?` : `Remove ${countSessions(targets.length)} from Termlab?`,
+            body: `This removes ${one ? 'it' : 'them'} from Termlab, including the saved terminal output.${still} The agents' own histories are kept.`,
+            action: running > 0 ? 'Stop and remove' : 'Remove',
+            run: () => {
+                void bulk('Removed', targets, 'remove', 'Removing…');
+                onDone?.();
+            },
+        });
+    };
+
+    /** What the bulk buttons can do for `list`: how many can be stopped, and removed. */
+    const reach = (list: RemoteSession[]) => {
+        const can = actionable(list);
+
+        return { stop: can.filter(isLive).length, remove: can.filter((s) => s.live != null).length, running: can.filter(isLive).length };
+    };
+
+    /** Right-click menu for the ticked sessions. */
+    const selectionItems = (list: RemoteSession[], clear: () => void): MenuItem[] => {
+        const r = reach(list);
+        const skipped = list.length - r.remove;
+
+        return [
+            {
+                label: r.stop > 0 ? `Stop ${countSessions(r.stop)}` : 'Stop sessions',
+                danger: true,
+                disabled: r.stop === 0,
+                hint: r.stop === 0 ? 'None of them are running' : r.stop < list.length ? 'The ones that are running' : undefined,
+                onSelect: () => stopMany(list),
+            },
+            {
+                label: `${r.running > 0 ? 'Stop and remove' : 'Remove'} ${countSessions(r.remove)} from Termlab…`,
+                danger: true,
+                disabled: r.remove === 0,
+                hint:
+                    skipped > 0
+                        ? `${skipped} can't be: offline, busy or on a Termlab before 0.2.30`
+                        : "Removes them from Termlab; the agents' own histories are kept",
+                onSelect: () => removeMany(list, clear),
+            },
+            'separator',
+            { label: 'Clear selection', shortcut: 'Esc', onSelect: clear },
+        ];
+    };
+
+    const items = (s: RemoteSession, pick?: PickOpts): MenuItem[] => {
         const m = live.machines.find((x) => x.id === s.machine_id);
         const offline = m?.online ? undefined : `${s.machine} is offline`;
         // Rename, resume, fork, restart and remove need a Termlab that reports `live`.
@@ -38,6 +133,16 @@ export function useSessionMenu(open: (s: RemoteSession) => void) {
 
         const out: MenuItem[] = [
             { label: 'Open', onSelect: () => open(s) },
+            ...(pick
+                ? [
+                      {
+                          label: pick.picking ? 'Add to selection' : 'Select',
+                          shortcut: /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘-click' : 'Ctrl+click',
+                          hint: 'To stop or remove several sessions at once',
+                          onSelect: pick.onPick,
+                      },
+                  ]
+                : []),
             {
                 label: 'Rename…',
                 disabled: !!newer,
@@ -118,7 +223,9 @@ export function useSessionMenu(open: (s: RemoteSession) => void) {
         return out;
     };
 
-    const onContextMenu = (s: RemoteSession) => (e: ReactMouseEvent) => menu.open(e, s.title, items(s));
+    const onContextMenu = (s: RemoteSession, pick?: PickOpts) => (e: ReactMouseEvent) => menu.open(e, s.title, items(s, pick));
+    const onSelectionMenu = (list: RemoteSession[], clear: () => void) => (e: ReactMouseEvent) =>
+        menu.open(e, `${countSessions(list.length)} selected`, selectionItems(list, clear));
 
     const closeRename = useCallback(() => setRenaming(null), []);
     const closeConfirm = useCallback(() => setConfirm(null), []);
@@ -196,5 +303,5 @@ export function useSessionMenu(open: (s: RemoteSession) => void) {
         </>
     );
 
-    return { onContextMenu, element };
+    return { onContextMenu, onSelectionMenu, stopMany, removeMany, reach, element };
 }

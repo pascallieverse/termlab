@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom';
-import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { PushToggle } from '@/components/push-toggle';
 import { Monogram } from '@/components/el/agent';
 import { ApprovalActions } from '@/components/el/approval-actions';
@@ -8,7 +8,7 @@ import { Segmented } from '@/components/el/segmented';
 import { StatusDot, StatusPill, StatusText } from '@/components/el/status';
 import { NewSessionDialog } from '@/components/remote/new-session-dialog';
 import { SessionFocus } from '@/components/remote/session-focus';
-import { useSessionMenu } from '@/components/remote/session-menu';
+import { countSessions, useSessionMenu } from '@/components/remote/session-menu';
 import { SystemChip } from '@/components/remote/system-chip';
 import { UsageChip } from '@/components/remote/usage-chip';
 import { useNarrow } from '@/components/remote/use-narrow';
@@ -108,7 +108,7 @@ export default function Remote() {
     const startNew = (at?: { machineId: number; folderId?: number }) => setNewSession(at ?? 'open');
 
     const menu = useSessionMenu(open);
-    const shared: Shared = { live, sessions: onMachine, machines: live.machines, machineId, setMachineId, open, online, startNew, menu: menu.onContextMenu };
+    const shared: Shared = { live, sessions: onMachine, machines: live.machines, machineId, setMachineId, open, online, startNew, menu: menu.onContextMenu, actions: menu };
     const dialog = (
         <NewSessionDialog
             open={newSession !== null}
@@ -176,8 +176,31 @@ type Shared = {
     /** Opens the New session dialog, optionally on a machine's project. */
     startNew: (at?: { machineId: number; folderId?: number }) => void;
     /** A session's right-click menu. */
-    menu: (s: RemoteSession) => (e: ReactMouseEvent) => void;
+    menu: SessionMenu['onContextMenu'];
+    /** The menu for ticked sessions, and their bulk actions. */
+    actions: SessionMenu;
 };
+type SessionMenu = ReturnType<typeof useSessionMenu>;
+
+const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+const NO_PICKS: ReadonlySet<string> = new Set();
+
+/** The rows from `from` to `to` as listed, both included (Shift-click); only `to` without a start. */
+function pickRange(listed: string[], from: string | null, to: string): string[] {
+    const b = listed.indexOf(to);
+    if (b === -1) return [];
+    const a = from === null ? -1 : listed.indexOf(from);
+    if (a === -1) return [to];
+
+    return listed.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
+function togglePick(picked: ReadonlySet<string>, id: string): Set<string> {
+    const next = new Set(picked);
+    if (!next.delete(id)) next.add(id);
+
+    return next;
+}
 
 /**
  * Opens the shown machine's screen (or the only one that can share it, under All machines).
@@ -323,6 +346,7 @@ function DesktopLayout({
     online,
     startNew,
     menu,
+    actions,
     visible,
     filter,
     setFilter,
@@ -363,6 +387,62 @@ function DesktopLayout({
     const siblings = (g: Group) => groups.filter((x) => x.machineId === g.machineId && x.folderId !== null);
     const manyMachines = machines.length > 1 && machineId === 'all';
     const counts = Object.fromEntries((Object.keys(FILTERS) as Filter[]).map((f) => [f, sessions.filter(FILTERS[f].test).length])) as Record<Filter, number>;
+
+    // Ticking sessions, as in the desktop sidebar: Ctrl+click (⌘ on a Mac) ticks one, Shift+click a
+    // range; then stop or remove them together. "Picked", because "selected" is the open one.
+    const [picks, setPicks] = useState(NO_PICKS);
+    const anchor = useRef<string | null>(null);
+    const listed = useMemo(() => groups.filter((g) => !collapsed.has(g.key)).flatMap((g) => g.list), [groups, collapsed]);
+    const listedIds = useMemo(() => listed.map((s) => s.id), [listed]);
+    // Only what is listed counts, so an action never reaches a session that isn't ticked on screen.
+    const pickedSessions = useMemo(() => listed.filter((s) => picks.has(s.id)), [listed, picks]);
+    const picked = useMemo(() => new Set(pickedSessions.map((s) => s.id)), [pickedSessions]);
+    const picking = picked.size > 0;
+    const clearPicks = () => {
+        anchor.current = null;
+        setPicks(NO_PICKS);
+    };
+    const pick = (id: string) => {
+        anchor.current = id;
+        setPicks(togglePick(picked, id));
+    };
+
+    /** True when the click ticked sessions rather than opening one. */
+    const pickClick = (e: ReactMouseEvent, id: string): boolean => {
+        // The open row already reads as selected, so a selection starts from it.
+        const cur = view === 'focus' && current && listedIds.includes(current.id) ? current.id : null;
+        if (e.shiftKey) {
+            setPicks(new Set([...picked, ...pickRange(listedIds, anchor.current ?? cur, id)]));
+            anchor.current ??= id;
+
+            return true;
+        }
+        if (IS_MAC ? e.metaKey : e.ctrlKey) {
+            anchor.current = id;
+            setPicks(togglePick(!picking && cur && cur !== id ? new Set([cur]) : picked, id));
+
+            return true;
+        }
+        if (picking) clearPicks();
+
+        return false;
+    };
+
+    // Esc ends the selection, unless a dialog or menu takes it.
+    useEffect(() => {
+        if (!picking) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || document.querySelector('[role="dialog"], [role="menu"]')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            anchor.current = null;
+            setPicks(NO_PICKS);
+        };
+        window.addEventListener('keydown', onKey, true);
+
+        return () => window.removeEventListener('keydown', onKey, true);
+    }, [picking]);
+    const reach = actions.reach(pickedSessions);
 
     const toggle = (project: string) =>
         setCollapsed((c) => {
@@ -536,17 +616,35 @@ function DesktopLayout({
                                         <div id={id} className="folder-sessions">
                                             {list.map((s) => {
                                                 const isCur = view === 'focus' && current?.id === s.id;
+                                                const isPicked = picked.has(s.id);
 
                                                 return (
                                                     <button
                                                         key={s.id}
                                                         type="button"
-                                                        onClick={() => open(s)}
-                                                        onContextMenu={menu(s)}
+                                                        // Shift-click ticks a range; don't select the rows' text too.
+                                                        onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+                                                        onClick={(e) => {
+                                                            if (!pickClick(e, s.id)) open(s);
+                                                        }}
+                                                        onContextMenu={
+                                                            isPicked
+                                                                ? actions.onSelectionMenu(pickedSessions, clearPicks)
+                                                                : menu(s, { picking, onPick: () => pick(s.id) })
+                                                        }
                                                         aria-current={isCur ? 'true' : undefined}
-                                                        className={cn('session-row', isCur && 'is-selected')}
+                                                        aria-pressed={picking ? isPicked : undefined}
+                                                        className={cn('session-row', isCur && 'is-selected', isPicked && 'is-picked')}
                                                     >
-                                                        <Monogram agent={s.agent} size={24} />
+                                                        {isPicked ? (
+                                                            <span className="pick-mark" aria-hidden="true">
+                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                                    <path d="m5 12 5 5 9-10" />
+                                                                </svg>
+                                                            </span>
+                                                        ) : (
+                                                            <Monogram agent={s.agent} size={24} />
+                                                        )}
                                                         <span className="row-text">
                                                             <span className="row-title" title={s.title}>
                                                                 {s.title}
@@ -567,6 +665,33 @@ function DesktopLayout({
                             );
                         })}
                     </div>
+                    {picking && (
+                        <div className="pick-bar" role="group" aria-label="Selected sessions">
+                            <span role="status">{picked.size} selected</span>
+                            <div className="flex-1" />
+                            <Button
+                                variant="default"
+                                size="sm"
+                                disabled={reach.stop === 0}
+                                title={reach.stop === 0 ? 'None of them are running' : `Stop ${countSessions(reach.stop)}`}
+                                onClick={() => actions.stopMany(pickedSessions)}
+                            >
+                                Stop
+                            </Button>
+                            <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={reach.remove === 0}
+                                title={`${reach.running > 0 ? 'Stop and remove' : 'Remove'} ${countSessions(reach.remove)} from Termlab…`}
+                                onClick={() => actions.removeMany(pickedSessions, clearPicks)}
+                            >
+                                {reach.running > 0 ? 'Stop and remove' : 'Remove'}
+                            </Button>
+                            <button type="button" className="icon-btn size-[26px]" aria-label="Clear selection" title="Clear selection (Esc)" onClick={clearPicks}>
+                                <Icon name="close" size={14} />
+                            </button>
+                        </div>
+                    )}
                 </aside>
 
                 <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg">
