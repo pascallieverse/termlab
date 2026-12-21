@@ -143,6 +143,8 @@ export function installMock(mode: string): void {
                 usage: [{ machine_id: 1, usage: [
                     { agent: 'claude', windows: [{ id: 'five_hour', usedPercentage: 68, resetsAt: Date.now() + 3_600_000 }, { id: 'seven_day', usedPercentage: 11, resetsAt: Date.now() + 86_400_000 * 3 }], updatedAt: Date.now() - 60_000, connected: true, plan: 'max' },
                     { agent: 'codex', windows: [{ id: 'seven_day', usedPercentage: 25, resetsAt: Date.now() + 86_400_000 * 5 }], updatedAt: Date.now() - 120_000, connected: true, plan: 'pro' },
+                    { agent: 'vibe', windows: [{ id: 'five_hour', usedPercentage: 88, resetsAt: Date.now() + 7_200_000 }], updatedAt: Date.now() - 120_000, connected: true },
+                    { agent: 'antigravity', windows: [{ id: 'five_hour', usedPercentage: 100, resetsAt: Date.now() + 1_800_000 }], updatedAt: Date.now() - 120_000, connected: true },
                 ] }],
             });
         if (path.startsWith('/api/sessions/')) {

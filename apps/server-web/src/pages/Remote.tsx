@@ -819,14 +819,15 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
     return (
         <div className="flex h-dvh flex-col overflow-hidden bg-bg text-sm leading-normal text-ink">
             <TopBar>
-                <div className="ml-auto flex min-w-0 items-center gap-2">
+                {canStart && (
+                    <button type="button" className="icon-btn ml-auto size-11" aria-label="New session" title="New session" onClick={() => startNew()}>
+                        <PlusIcon />
+                    </button>
+                )}
+                {/* Their own row under the logo, wrapping as needed: never wider than the screen. */}
+                <div className="flex min-w-0 basis-full flex-wrap items-center gap-2">
                     <SystemChip machineId={machineId} onOpen={open} />
                     <UsageChip />
-                    {canStart && (
-                        <button type="button" className="icon-btn size-11" aria-label="New session" title="New session" onClick={() => startNew()}>
-                            <PlusIcon />
-                        </button>
-                    )}
                     {machines.length > 1 && <MachineSelect machines={machines} machineId={machineId} setMachineId={setMachineId} />}
                 </div>
             </TopBar>

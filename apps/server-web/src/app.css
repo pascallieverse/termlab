@@ -1370,6 +1370,13 @@
         }
         .app-header .usage {
             position: static;
+            min-width: 0;
+            max-width: 100%;
+        }
+        /* With many agents, the chip is cut rather than widening the page; the panel has it all. */
+        .app-header .usage-chip {
+            max-width: 100%;
+            overflow: hidden;
         }
         .app-header .usage-panel {
             left: 12px;
