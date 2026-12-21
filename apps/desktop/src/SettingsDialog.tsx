@@ -1,5 +1,5 @@
 // Settings: a sidebar of sections (General, Notifications, Remote access, Schedules & webhooks, Appearance, Terminal, Agents,
-// Shortcuts, About). Every choice applies at once; there is nothing to save.
+// Sub-agents, Instructions, Shortcuts, About). Every choice applies at once; there is nothing to save.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
@@ -11,6 +11,7 @@ import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, set
 import { Dialog } from "./Dialog";
 import { InstructionsSection } from "./InstructionsSection";
 import { RemoteSection } from "./RemoteSection";
+import { SubagentsSection } from "./SubagentsSection";
 import {
   MUSIC_SERVICES,
   musicBigArt,
@@ -54,6 +55,7 @@ type SectionId =
   | "appearance"
   | "terminal"
   | "agents"
+  | "subagents"
   | "instructions"
   | "shortcuts"
   | "about";
@@ -71,6 +73,12 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
   { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the header and sidebar extras." },
   { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
   { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
+  {
+    id: "subagents",
+    label: "Sub-agents",
+    icon: "fork",
+    desc: "Let Claude Code, Codex or Gemini start and manage other agents' sessions here, through Termlab's MCP server.",
+  },
   {
     id: "instructions",
     label: "Instructions",
@@ -182,6 +190,7 @@ export function SettingsDialog() {
             {section === "appearance" && <AppearanceSection />}
             {section === "terminal" && <TerminalSection />}
             {section === "agents" && <AgentsSection />}
+            {section === "subagents" && <SubagentsSection Group={Group} Row={Row} />}
             {section === "instructions" && <InstructionsSection Group={Group} Row={Row} />}
             {section === "shortcuts" && <ShortcutsSection />}
             {section === "about" && <AboutSection version={version} />}

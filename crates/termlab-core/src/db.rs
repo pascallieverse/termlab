@@ -250,6 +250,10 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX sessions_folder ON sessions(folder_id);
     CREATE INDEX sessions_agent_session ON sessions(agent, agent_session_id);
     "#,
+    // 14: the session that started this one as its sub-agent (Termlab's MCP server).
+    r#"
+    ALTER TABLE sessions ADD COLUMN parent_id TEXT;
+    "#,
 ];
 
 /// Migrations that rebuild a table other tables point at. Dropping the old table with
@@ -448,9 +452,10 @@ impl Db {
         self.conn.execute(
             "INSERT INTO sessions (id, folder_id, agent, title, model, permission_mode, isolation,
                 agent_session_id, status, exit_code, created_at, last_activity_at, billing,
-                start_commit, transcript_path, notify, origin, term_cols, term_rows, on_hold)
+                start_commit, transcript_path, notify, origin, term_cols, term_rows, on_hold,
+                parent_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19, ?20)",
+                     ?18, ?19, ?20, ?21)",
             params![
                 s.id.to_string(),
                 s.folder_id,
@@ -472,6 +477,7 @@ impl Db {
                 s.term_size.map(|t| t.cols),
                 s.term_size.map(|t| t.rows),
                 s.on_hold,
+                s.parent.map(|p| p.to_string()),
             ],
         )?;
         Ok(())
@@ -674,6 +680,26 @@ impl Db {
         )
     }
 
+    /// The model and permission mode the session is started with from now on.
+    pub fn set_launch_options(
+        &self,
+        id: SessionId,
+        model: Option<&str>,
+        permission: Option<PermissionPreset>,
+    ) -> Result<()> {
+        self.expect_one(
+            self.conn.execute(
+                "UPDATE sessions SET model = ?2, permission_mode = ?3 WHERE id = ?1",
+                params![
+                    id.to_string(),
+                    model,
+                    permission.map(PermissionPreset::as_str)
+                ],
+            )?,
+            id,
+        )
+    }
+
     pub fn set_on_hold(&self, id: SessionId, on_hold: bool) -> Result<()> {
         self.expect_one(
             self.conn.execute(
@@ -708,7 +734,8 @@ impl Db {
 const SESSION_SELECT: &str =
     "SELECT id, folder_id, agent, title, model, permission_mode, isolation,
     agent_session_id, status, exit_code, created_at, last_activity_at, billing,
-    start_commit, transcript_path, notify, origin, term_cols, term_rows, color, on_hold FROM sessions";
+    start_commit, transcript_path, notify, origin, term_cols, term_rows, color, on_hold,
+    parent_id FROM sessions";
 
 fn path_to_str(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| {
@@ -768,6 +795,10 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<SessionRecord> {
         },
         color: r.get(19)?,
         on_hold: r.get(20)?,
+        // A parent id that doesn't parse is dropped rather than failing the whole row.
+        parent: r
+            .get::<_, Option<String>>(21)?
+            .and_then(|p| p.parse::<SessionId>().ok()),
     })
 }
 
@@ -797,6 +828,7 @@ mod tests {
             origin: SessionOrigin::Termlab,
             term_size: None,
             color: None,
+            parent: None,
         }
     }
 

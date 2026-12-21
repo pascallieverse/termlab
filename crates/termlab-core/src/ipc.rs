@@ -29,12 +29,14 @@ use crate::error::CoreError;
 use crate::model::{AgentId, ApprovalChoice, FolderId, PermissionPreset, SessionId, TermSize};
 use crate::pty::PtyEvent;
 use crate::remote::{PairRequest, RemoteCall, RemoteControl};
-use crate::service::{CoreEvent, StartRequest, Termlab};
+use crate::service::{CoreEvent, LaunchOptions, StartRequest, Termlab};
 use crate::transport::{self, Conn};
 
 /// 2: discovery everywhere, import, external sessions and attach.
 /// 3: remote access (`RemoteStatus`, `RemotePair`, `RemoteUnpair`).
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 4: sub-agents for the MCP server (`Relaunch`, `Output`, `StartRequest.parent`,
+///    `McpSetup`, `SetMcp`).
+pub const PROTOCOL_VERSION: u32 = 4;
 /// A call with no reply in this long fails instead of hanging the caller.
 const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 const KIND_JSON: u8 = 1;
@@ -43,6 +45,8 @@ const MAX_FRAME: usize = 64 * 1024 * 1024;
 /// Output is sent at most once per frame.
 const BATCH_WINDOW: Duration = Duration::from_millis(16);
 const MAX_BATCH: usize = 256 * 1024;
+/// The most earlier lines `Output` returns.
+const MAX_HISTORY: usize = 20_000;
 /// "Full reset" escape: clears the viewer's terminal before a snapshot is replayed.
 pub const RESET: &[u8] = b"\x1bc";
 
@@ -105,6 +109,26 @@ pub enum Request {
     Restart {
         id: SessionId,
         size: Option<TermSize>,
+    },
+    /// Restarts a session on its conversation, running or not, optionally with another
+    /// model or permission mode (waits for a running one to stop first).
+    Relaunch {
+        id: SessionId,
+        #[serde(default)]
+        options: LaunchOptions,
+    },
+    /// Termlab's MCP server, and which agents have it registered.
+    McpSetup,
+    /// Registers Termlab's MCP server with an agent (`on`), or unregisters it.
+    SetMcp {
+        agent: AgentId,
+        on: bool,
+    },
+    /// The session's output as plain text: its screen and up to `history` earlier lines.
+    Output {
+        id: SessionId,
+        #[serde(default)]
+        history: usize,
     },
     Fork {
         id: SessionId,
@@ -553,6 +577,10 @@ pub fn dispatch(tl: &Arc<Termlab>, req: Request) -> Result<Value, String> {
         PreviewCommand { request, id } => to_value(tl.preview_command(&request, id)),
         StartSession { request, id } => to_value(tl.start_session(&request, id)),
         Restart { id, size } => to_value(tl.restart(id, size)),
+        Relaunch { id, options } => to_value(tl.relaunch(id, &options)),
+        McpSetup => to_value(tl.mcp_setup()),
+        SetMcp { agent, on } => to_value(tl.set_mcp_registered(agent, on)),
+        Output { id, history } => to_value(tl.output_text(id, history.min(MAX_HISTORY))),
         Fork { id, size } => to_value(tl.fork(id, size)),
         HandoffMessage { id } => to_value(tl.handoff_message(id)),
         HandOff {

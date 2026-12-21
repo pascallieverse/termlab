@@ -335,6 +335,7 @@ fn start_req(folder_id: i64, msg: Option<&str>) -> StartRequest {
         notify: true,
         title: None,
         mode: StartMode::New,
+        parent: None,
     }
 }
 

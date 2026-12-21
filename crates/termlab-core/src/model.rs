@@ -241,6 +241,10 @@ pub struct SessionRecord {
     /// `SESSION_COLORS`.
     #[serde(default)]
     pub color: Option<String>,
+    /// The session that started this one as its sub-agent, through Termlab's MCP server
+    /// (`termlabd mcp`), when that session runs in Termlab too.
+    #[serde(default)]
+    pub parent: Option<SessionId>,
 }
 
 /// The colour names a session can carry (Claude Code's `/color` choices).

@@ -71,6 +71,7 @@ async fn main() -> anyhow_free::Result {
             notify: false,
             title: None,
             mode: StartMode::New,
+            parent: None,
         },
         None,
     )?;

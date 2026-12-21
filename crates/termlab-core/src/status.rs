@@ -406,7 +406,18 @@ pub fn heuristic_status(
 }
 
 fn matches_hints(screen: &ScreenText, hints: &StatusHints) -> bool {
-    let tail = screen.tail(6).join("\n").to_lowercase();
+    // The last rows with text: borders (OpenCode's `┃` down the side of its permission
+    // dialog) would otherwise push the dialog's title out of view.
+    let mut tail: Vec<&str> = screen
+        .rows
+        .iter()
+        .rev()
+        .filter(|r| r.chars().any(char::is_alphanumeric))
+        .take(6)
+        .map(String::as_str)
+        .collect();
+    tail.reverse();
+    let tail = tail.join("\n").to_lowercase();
     hints
         .needs_input
         .iter()
@@ -417,6 +428,31 @@ fn matches_hints(screen: &ScreenText, hints: &StatusHints) -> bool {
 mod tests {
     use super::*;
     use crate::adapter::AgentAdapter;
+
+    /// OpenCode 1.19's permission dialog, as seen live: its border rows count as text.
+    #[test]
+    fn opencodes_permission_dialog_needs_you() {
+        let s = screen(&[
+            "  ┃  Run the shell command `ls -la`.",
+            "  ┃",
+            "     $ ls -la",
+            "",
+            "  ┃",
+            "  ┃  △ Permission required",
+            "  ┃    # Shell command",
+            "  ┃",
+            "  ┃  $ ls -la",
+            "  ┃",
+            "  ┃",
+            "  ┃   Allow once   Allow always   Reject          ⇆ select  enter confirm",
+            "  ┃",
+        ]);
+        let hints = crate::adapter::OpencodeAdapter.status_hints();
+        assert_eq!(
+            heuristic_status(10_000, 1, &s, &hints),
+            SessionStatus::NeedsYou
+        );
+    }
 
     fn screen(rows: &[&str]) -> ScreenText {
         ScreenText {

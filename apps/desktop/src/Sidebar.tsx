@@ -287,7 +287,8 @@ export function Sidebar() {
         {groups.map(({ folder, sessions: list }) => {
           if (filtering && list.length === 0) return null;
           const isCollapsed = collapsed.has(folder.id) && !filtering;
-          const shown = expanded.has(folder.id) || filtering ? list : list.slice(0, GROUP_PREVIEW);
+          const nested = nestSubagentSessions(list);
+          const shown = expanded.has(folder.id) || filtering ? nested : nested.slice(0, GROUP_PREVIEW);
           return (
             <div key={folder.id} className={`folder-group${order.dragging === folder.id ? " is-dragging" : ""}${order.indicator?.id === folder.id ? (order.indicator.after ? " drop-after" : " drop-before") : ""}`}>
               <FolderHead
@@ -319,10 +320,11 @@ export function Sidebar() {
               />
               {!isCollapsed && (
                 <div className="folder-sessions" id={`folder-${folder.id}`}>
-                  {shown.map((s) => (
+                  {shown.map(({ session: s, depth }) => (
                     <SessionRow
                       key={s.id}
                       session={s}
+                      depth={depth}
                       picked={picked.has(s.id)}
                       picking={picking}
                       onPickClick={(e) => pickClick(e, s.id)}
@@ -485,8 +487,35 @@ function openSubagentTerminal(store: ReturnType<typeof useStore>, s: Session, su
   api.viewSubagent(s.id, subagentId).catch((e: unknown) => store.toast(errorText(e)));
 }
 
-function SessionRow({ session: s, picked, picking, onPickClick, onMenu, onSubagentMenu }: {
+/**
+ * The folder's sessions with each one an agent started through Termlab's MCP server right
+ * under the session that started it (`depth` levels in), when both are in the list.
+ */
+function nestSubagentSessions(list: Session[]): { session: Session; depth: number }[] {
+  const ids = new Set(list.map((s) => s.id));
+  const hasParent = (s: Session) => !!s.parent && s.parent !== s.id && ids.has(s.parent);
+  const children = new Map<string, Session[]>();
+  for (const s of list) {
+    if (hasParent(s)) children.set(s.parent!, [...(children.get(s.parent!) ?? []), s]);
+  }
+  const out: { session: Session; depth: number }[] = [];
+  const seen = new Set<string>();
+  const visit = (s: Session, depth: number) => {
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    out.push({ session: s, depth });
+    for (const c of children.get(s.id) ?? []) visit(c, depth + 1);
+  };
+  for (const s of list) if (!hasParent(s)) visit(s, 0);
+  // Whatever a cycle of parents left out.
+  for (const s of list) visit(s, 0);
+  return out;
+}
+
+function SessionRow({ session: s, depth = 0, picked, picking, onPickClick, onMenu, onSubagentMenu }: {
   session: Session;
+  /** How many sub-agent levels in (started by another session through the MCP server). */
+  depth?: number;
   /** Ticked for a bulk action. */
   picked: boolean;
   /** Some session is ticked: rows say whether they are. */
@@ -512,8 +541,9 @@ function SessionRow({ session: s, picked, picking, onPickClick, onMenu, onSubage
     <>
     <button
       ref={ref}
-      className={`session-row${selected ? " is-selected" : ""}${shown ? " is-shown" : ""}${picked ? " is-picked" : ""}${tint.className}`}
-      style={tint.style}
+      className={`session-row${selected ? " is-selected" : ""}${shown ? " is-shown" : ""}${picked ? " is-picked" : ""}${depth > 0 ? " is-child" : ""}${tint.className}`}
+      style={depth > 0 ? { ...tint.style, ["--depth" as string]: Math.min(depth, 3) } : tint.style}
+      title={depth > 0 ? "Started by the session above, as its sub-agent" : undefined}
       aria-current={selected ? "true" : undefined}
       aria-pressed={picking ? picked : undefined}
       aria-haspopup="menu"

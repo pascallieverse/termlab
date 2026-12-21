@@ -140,6 +140,7 @@ async fn app_and_daemon_round_trip_and_reconnect() {
         notify: true,
         title: None,
         mode: StartMode::New,
+        parent: None,
     };
     let preview: String = client
         .call_as(Request::PreviewCommand {
@@ -397,6 +398,7 @@ async fn agents_install_and_refuse_what_they_cant_honour() {
         notify: true,
         title: None,
         mode: StartMode::New,
+        parent: None,
     };
     let err = tl.preview_command(&request, SessionId::new()).unwrap_err();
     assert!(err.to_string().contains("\"Ask first\""), "{err}");

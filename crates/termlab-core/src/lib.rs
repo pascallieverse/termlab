@@ -11,6 +11,7 @@ pub mod install;
 pub mod instructions;
 pub mod ipc;
 pub mod labels;
+pub mod mcp_clients;
 pub mod model;
 pub mod notes;
 pub mod pty;
@@ -25,4 +26,6 @@ pub mod transport;
 pub mod update;
 
 pub use error::{CoreError, Result};
-pub use service::{CoreEvent, DataDirs, StartRequest, Termlab, TermlabConfig};
+pub use service::{
+    CoreEvent, DataDirs, LaunchOptions, OutputText, StartRequest, Termlab, TermlabConfig,
+};

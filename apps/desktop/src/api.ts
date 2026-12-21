@@ -170,6 +170,8 @@ export interface Session {
   origin: "termlab" | "imported" | "attached";
   /** A colour set inside the agent (Claude's /color): red, blue, green, yellow, purple, orange, pink or cyan. */
   color?: string | null;
+  /** The session that started this one as its sub-agent, through Termlab's MCP server. */
+  parent?: string | null;
   live: boolean;
   preview: string[];
   approval: Approval | null;
@@ -402,6 +404,22 @@ function call<T>(method: string, params?: unknown): Promise<T> {
   return invoke<T>("daemon_call", { request });
 }
 
+/** One agent's registration of Termlab's MCP server (Settings › Sub-agents). */
+export interface McpClient {
+  agent: AgentId;
+  installed: boolean;
+  registered: boolean;
+  registeredCommand: string | null;
+  /** Registered with another copy of Termlab than this one. */
+  outdated: boolean;
+}
+
+export interface McpSetup {
+  /** The program and arguments that run the server. */
+  command: string[];
+  clients: McpClient[];
+}
+
 export const api = {
   readProjectEnv: (cwd: string) => invoke<string | null>("read_project_env", { cwd }),
   saveProjectEnv: (cwd: string, content: string, original: string | null) =>
@@ -446,6 +464,8 @@ export const api = {
   /** Asks the agents for fresh limits in the background; answers with the current ones. */
   refreshPlanUsage: () => call<unknown>("refreshPlanUsage").then(asUsageList),
   refreshAgents: () => call<AgentInfo[]>("refreshAgents").then(withAgentDefaults),
+  mcpSetup: () => call<McpSetup>("mcpSetup"),
+  setMcp: (agent: AgentId, on: boolean) => call<McpSetup>("setMcp", { agent, on }),
   /** Starts installing an agent's CLI in the background; answers with its progress. */
   installAgent: (agent: AgentId) => call<AgentInstall>("installAgent", { agent }),
   upgradeAgent: (agent: AgentId) => call<AgentInstall>("upgradeAgent", { agent }),

@@ -78,6 +78,12 @@ Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
   (for API-key billing), changed files, a diff view and a timeline of prompts and tool calls.
 - **Subagents.** See an agent's running subagents (test runners, explorers, reviewers) under
   its session.
+- **Agents that run other agents.** Termlab's MCP server lets Claude Code (or Codex, Gemini
+  CLI, OpenCode) start OpenCode, Codex, Gemini or another Claude on a task, pick its model
+  and permission mode (full auto included), wait for it, read its output, answer its
+  permission prompts and stop it. Each one is a normal Termlab session listed under the
+  session that started it, so you can watch or take over. Turn it on in **Settings ›
+  Sub-agents**; see [Sub-agents through MCP](docs/subagents-mcp.md).
 - **Remote access, on your own server.** Watch sessions, answer approvals and type into
   terminals from a browser or your phone, with push notifications, webhooks and screen
   sharing. Nothing goes through a third party. See
@@ -224,6 +230,7 @@ access** with a pairing code.
   - Discovery, git, transcripts, and the app⇄daemon protocol (`ipc`).
 - `crates/termlabd`: the daemon. Sessions keep running when the app closes. The app re-attaches
   and replays scrollback. The daemon exits after 10 idle minutes with no sessions.
+  `termlabd mcp` is the MCP server through which agents start and manage other agents.
 - `crates/termlab-hook`: a tiny forwarder that agents' hooks run. It never prints and always
   exits 0.
 - `crates/termlab-server`: the self-hosted server (axum, SQLite), with its web UI from

@@ -115,6 +115,9 @@ pub struct TermlabConfig {
     /// How often a running session is checked for an agent update installed since it
     /// started.
     pub update_check_ms: Millis,
+    /// The program that runs Termlab's MCP server (`termlabd`, run as `termlabd mcp`);
+    /// `None` where there is none to offer to agents.
+    pub mcp_binary: Option<PathBuf>,
 }
 
 impl TermlabConfig {
@@ -126,6 +129,7 @@ impl TermlabConfig {
             scrollback_cap: DEFAULT_SCROLLBACK_BYTES,
             hook_binary: None,
             update_check_ms: UPDATE_CHECK_INTERVAL_MS,
+            mcp_binary: None,
         }
     }
 }
@@ -176,6 +180,33 @@ pub struct StartRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub mode: StartMode,
+    /// The session that starts this one as its sub-agent (Termlab's MCP server).
+    #[serde(default)]
+    pub parent: Option<SessionId>,
+}
+
+/// What a restart changes about how the session runs; `None` keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchOptions {
+    /// An empty string goes back to the agent's default model.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub permission: Option<PermissionPreset>,
+}
+
+/// A session's output as plain text, for tools that read rather than display it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputText {
+    /// The terminal's visible rows, right-trimmed, without trailing empty rows.
+    pub screen: Vec<String>,
+    /// Earlier lines that scrolled off the top, oldest first (at most the requested number).
+    /// Empty for a full-screen agent, whose screen holds the whole conversation view.
+    pub history: Vec<String>,
+    /// The agent draws on the alternate (full-screen) buffer.
+    pub full_screen: bool,
 }
 
 /// A session the agents recorded on disk, for the Resume tab.
@@ -1105,6 +1136,7 @@ impl Termlab {
             },
             term_size: Some(req.size.unwrap_or_default()),
             color: None,
+            parent: req.parent,
         };
         self.db().insert_session(&record)?;
         let size = req.size.unwrap_or_default();
@@ -1125,12 +1157,29 @@ impl Termlab {
     /// Continues a finished session in place (same Termlab session, earlier output kept),
     /// using the agent's resume command.
     pub fn restart(self: &Arc<Self>, id: SessionId, size: Option<TermSize>) -> Result<SessionView> {
+        self.restart_with(id, size, &LaunchOptions::default())
+    }
+
+    /// [`Self::restart`], with another model or permission mode from now on.
+    pub fn restart_with(
+        self: &Arc<Self>,
+        id: SessionId,
+        size: Option<TermSize>,
+        options: &LaunchOptions,
+    ) -> Result<SessionView> {
         if self.is_live(id) {
             return Err(CoreError::InvalidInput(
                 "the session is still running".into(),
             ));
         }
-        let rec = self.record(id)?;
+        let mut rec = self.record(id)?;
+        let changed = options.model.is_some() || options.permission.is_some();
+        if let Some(model) = &options.model {
+            rec.model = Some(model.trim().to_string()).filter(|m| !m.is_empty());
+        }
+        if let Some(permission) = options.permission {
+            rec.permission_mode = (rec.agent != AgentId::Shell).then_some(permission);
+        }
         // A terminal has no conversation to resume: a fresh shell starts in its place.
         let mode = if rec.agent == AgentId::Shell {
             StartMode::New
@@ -1147,8 +1196,13 @@ impl Termlab {
             notify: rec.notify,
             title: None,
             mode,
+            parent: rec.parent,
         };
         let spec = self.command_for(&req, id, true)?;
+        if changed {
+            self.db()
+                .set_launch_options(id, rec.model.as_deref(), rec.permission_mode)?;
+        }
         // Resumed rather than re-attached, the agent now runs in Termlab's own terminal.
         let origin = if matches!(req.mode, StartMode::Attach { .. }) {
             SessionOrigin::Attached
@@ -1167,6 +1221,63 @@ impl Termlab {
         self.db().set_term_size(id, size)?;
         self.spawn(id, &spec, size, sb)?;
         self.session(id)
+    }
+
+    /// Resumes a finished session in place, or restarts a running one on its conversation
+    /// (as the app's Restart does): waits for the old process to exit first. `options`
+    /// switch its model or permission mode. Blocks for up to about 13 seconds.
+    pub fn relaunch(
+        self: &Arc<Self>,
+        id: SessionId,
+        options: &LaunchOptions,
+    ) -> Result<SessionView> {
+        let v = self.session(id)?;
+        if !v.live {
+            return self.restart_with(id, None, options);
+        }
+        let rec = &v.record;
+        if !self.abilities(rec).0 || rec.agent_session_id.is_none() {
+            return Err(CoreError::InvalidInput(
+                "this session can't be resumed yet, so it wasn't stopped".into(),
+            ));
+        }
+        let tick = Duration::from_millis(100);
+        let ended = |tries: u32| {
+            for _ in 0..tries {
+                if !self.is_live(id) {
+                    return true;
+                }
+                std::thread::sleep(tick);
+            }
+            !self.is_live(id)
+        };
+        // A background session the agent runs itself: the agent restarts it.
+        let attached = rec.origin == SessionOrigin::Attached;
+        if attached {
+            self.respawn(id)?;
+            ended(30);
+        }
+        if self.is_live(id) {
+            self.stop(id)?;
+            if !ended(100) {
+                return Err(CoreError::InvalidInput(
+                    "the session hasn't stopped yet".into(),
+                ));
+            }
+        }
+        if !attached {
+            return self.restart_with(id, None, options);
+        }
+        // The restarted background session takes a moment to be listed as running again.
+        let mut last = None;
+        for _ in 0..15 {
+            match self.restart_with(id, None, options) {
+                Ok(v) => return Ok(v),
+                Err(e) => last = Some(e),
+            }
+            std::thread::sleep(tick);
+        }
+        Err(last.unwrap_or_else(|| CoreError::InvalidInput("couldn't restart it".into())))
     }
 
     /// How `restart` continues an agent's session: re-attach or resume.
@@ -1704,6 +1815,7 @@ impl Termlab {
                 notify: rec.notify,
                 title: Some(format!("Fork: {}", rec.title)),
                 mode: StartMode::Fork { agent_session_id },
+                parent: rec.parent,
             },
             None,
         )
@@ -1794,6 +1906,7 @@ impl Termlab {
                 notify: rec.notify,
                 title: Some(format!("Hand-off: {}", rec.title)),
                 mode: StartMode::New,
+                parent: rec.parent,
             },
             None,
         )
@@ -2238,6 +2351,7 @@ impl Termlab {
                 on_hold: false,
                 term_size: None,
                 color: None,
+                parent: None,
             };
             self.db().insert_session(&record)?;
             summary.imported += 1;
@@ -2290,6 +2404,7 @@ impl Termlab {
                 mode: StartMode::Attach {
                     running: ext.running,
                 },
+                parent: None,
             },
             None,
         )
@@ -2725,6 +2840,55 @@ impl Termlab {
         }
     }
 
+    /// The session's output as plain text: its screen, and up to `history` earlier lines that
+    /// scrolled off. Works for finished sessions too (from their saved output).
+    pub fn output_text(&self, id: SessionId, history: usize) -> Result<OutputText> {
+        let att = self.attach(id)?;
+        let size = att.size.unwrap_or_default();
+        Ok(render_output(&att.snapshot, size, history))
+    }
+
+    // ---- MCP server for other agents --------------------------------------
+
+    fn mcp_binary(&self) -> Result<&Path> {
+        self.config.mcp_binary.as_deref().ok_or_else(|| {
+            CoreError::InvalidInput("this build of Termlab has no MCP server".into())
+        })
+    }
+
+    /// Termlab's MCP server, and which agents have it (Settings › Sub-agents).
+    pub fn mcp_setup(&self) -> Result<crate::mcp_clients::McpSetup> {
+        let server = self.mcp_binary()?;
+        let installed = self.installed_map();
+        let clients = crate::mcp_clients::CLIENTS
+            .iter()
+            .map(|a| {
+                crate::mcp_clients::client(
+                    *a,
+                    installed.get(a).map(|i| i.path.as_path()),
+                    server,
+                    &self.config.env,
+                )
+            })
+            .collect();
+        Ok(crate::mcp_clients::McpSetup {
+            command: vec![server.to_string_lossy().into_owned(), "mcp".into()],
+            clients,
+        })
+    }
+
+    /// Adds Termlab's MCP server to an agent's user-wide configuration, or removes it.
+    pub fn set_mcp_registered(
+        &self,
+        agent: AgentId,
+        on: bool,
+    ) -> Result<crate::mcp_clients::McpSetup> {
+        let server = self.mcp_binary()?.to_path_buf();
+        let program = self.installed(agent)?.path;
+        crate::mcp_clients::set_registered(agent, &program, &server, on, &self.config.env)?;
+        self.mcp_setup()
+    }
+
     /// The visible screen of a live session, as plain text rows (for debugging tools).
     pub fn screen_text(&self, id: SessionId) -> Result<Vec<String>> {
         Ok(self.live(id)?.screen().rows)
@@ -2777,6 +2941,48 @@ fn is_placeholder_title(rec: &SessionRecord) -> bool {
         format!("{name} background session"),
     ]
     .contains(&rec.title)
+}
+
+/// Replays raw terminal output into a headless terminal and reads it back as text.
+fn render_output(bytes: &[u8], size: TermSize, history: usize) -> OutputText {
+    let nz = |n: u16| std::num::NonZeroU16::new(n.max(1)).expect("non-zero");
+    let mut parser = vt100::Parser::new(nz(size.rows), nz(size.cols), history);
+    parser.process(bytes);
+    let rows = size.rows.max(1) as usize;
+    let cols = size.cols.max(1);
+    let full_screen = parser.screen().alternate_screen();
+    let visible = |p: &vt100::Parser| -> Vec<String> {
+        p.screen()
+            .rows(0, cols)
+            .map(|r| r.trim_end().to_string())
+            .collect()
+    };
+    let mut earlier = Vec::new();
+    if !full_screen && history > 0 {
+        let screen = parser.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        let mut offset = screen.scrollback();
+        while offset > 0 {
+            parser.screen_mut().set_scrollback(offset);
+            let page = visible(&parser);
+            let take = offset.min(rows);
+            earlier.extend(page.into_iter().take(take));
+            offset -= take;
+        }
+        parser.screen_mut().set_scrollback(0);
+    }
+    let mut screen = visible(&parser);
+    while screen.last().is_some_and(|r| r.is_empty()) {
+        screen.pop();
+    }
+    while earlier.first().is_some_and(|r: &String| r.is_empty()) {
+        earlier.remove(0);
+    }
+    OutputText {
+        screen,
+        history: earlier,
+        full_screen,
+    }
 }
 
 fn default_title(req: &StartRequest) -> String {
@@ -2907,5 +3113,35 @@ impl PanelDriver<'_> {
             self.key(b"\x1b")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn inline_output_keeps_the_lines_that_scrolled_off() {
+        let mut bytes = Vec::new();
+        for i in 1..=12 {
+            bytes.extend_from_slice(format!("line {i}\r\n").as_bytes());
+        }
+        let out = render_output(&bytes, TermSize { cols: 20, rows: 5 }, 100);
+        assert!(!out.full_screen);
+        let all: Vec<String> = out.history.iter().chain(&out.screen).cloned().collect();
+        let expected: Vec<String> = (1..=12).map(|i| format!("line {i}")).collect();
+        assert_eq!(all, expected);
+        // Only as much history as asked for.
+        let out = render_output(&bytes, TermSize { cols: 20, rows: 5 }, 3);
+        assert_eq!(out.history, ["line 6", "line 7", "line 8"]);
+    }
+
+    #[test]
+    fn a_full_screen_agent_gives_its_screen_only() {
+        let bytes = b"before\r\n\x1b[?1049h\x1b[2J\x1b[Hconversation\r\nprompt>";
+        let out = render_output(bytes, TermSize { cols: 20, rows: 5 }, 100);
+        assert!(out.full_screen);
+        assert!(out.history.is_empty());
+        assert_eq!(out.screen, ["conversation", "prompt>"]);
     }
 }

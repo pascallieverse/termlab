@@ -6,8 +6,12 @@
 //! those paths). Exits on SIGTERM/SIGINT (saving every session's output first), on an app's
 //! `Shutdown` request, or after ten idle minutes with no sessions and no app connected.
 //! While the computer is paired for remote access it stays up, so phones can reach it.
+//!
+//! `termlabd mcp [--data-dir <dir>]` instead runs an MCP server on stdin/stdout, through which
+//! an agent starts and manages other agents' sessions (see `mcp`).
 
 mod awake;
+mod mcp;
 mod remote;
 mod upload;
 
@@ -27,8 +31,10 @@ const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let mut data_dir: Option<PathBuf> = None;
+    let mut mcp = false;
     while let Some(a) = args.next() {
         match a.as_str() {
+            "mcp" => mcp = true,
             "--data-dir" => data_dir = args.next().map(PathBuf::from),
             "--version" => {
                 println!("termlabd {}", env!("CARGO_PKG_VERSION"));
@@ -42,6 +48,9 @@ fn main() -> anyhow::Result<()> {
         None => DataDirs::for_user()?,
     };
     std::fs::create_dir_all(&dirs.root)?;
+    if mcp {
+        return mcp::run(dirs);
+    }
     init_logging(&dirs)?;
 
     // TLS for remote access (reqwest and the websocket) uses ring.
@@ -92,6 +101,8 @@ async fn run(dirs: DataDirs) -> anyhow::Result<()> {
     let env = tokio::task::spawn_blocking(UserEnv::capture_login_shell).await?;
     let mut config = TermlabConfig::new(dirs.clone(), env);
     config.hook_binary = hook_binary;
+    // Agents run this binary as `termlabd mcp` to start and manage sub-agents.
+    config.mcp_binary = std::env::current_exe().ok();
     let tl = Termlab::open(config).context("opening the Termlab database")?;
     tl.start_background()?;
     {

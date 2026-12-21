@@ -100,6 +100,8 @@ const sessions: Session[] = [
       { id: "c1", name: "McClintock", description: "webhook signature audit", model: null, running: true, startedAt: Date.now() - 80_000, lastActivityAt: Date.now() - 2_000 },
     ],
     model: "gpt-6-sol", lastActivityAt: now,
+    // Started by s1's Claude through Termlab's MCP server, as its sub-agent.
+    parent: "s1",
     preview: ["• Edited src/db/idempotency.ts (+58)", "• Edited src/webhooks/handler.ts (+31 −12)", "• Running npm test -- webhooks", "  Working (12s • esc to interrupt)"],
     contextPercent: 38,
   }),
@@ -129,6 +131,8 @@ const sessions: Session[] = [
 ];
 
 const mockInstalls: Partial<Record<AgentId, AgentInstall>> = {};
+/** Agents the pretend Settings › Sub-agents has added Termlab's MCP server to. */
+const mockMcp: Partial<Record<AgentId, boolean>> = { claude: true };
 
 const agents: AgentInfo[] = [
   { agent: "claude", name: "Claude Code", binary: "claude", installed: { agent: "claude", path: "/Users/demo/.local/bin/claude", version: "2.1.322", loginBilling: "subscription" }, modelFlag: true, modelSuggestions: ["opus", "sonnet", "haiku", "fable"], canResume: true, canFork: true, hooks: true, verified: true, install: null, permissions: ["ask_first", "auto_edit", "full_auto"], initialPrompt: true, updateAvailable: null, updateCommand: "/Users/demo/.local/bin/claude update", uninstallCommand: "rm -f /Users/demo/.local/bin/claude && rm -rf /Users/demo/.local/share/claude" },
@@ -413,6 +417,23 @@ export function install() {
           return null;
         }
         case "agents": case "refreshAgents": return agents;
+        case "mcpSetup": case "setMcp": {
+          if (req.method === "setMcp") {
+            const { agent, on } = req.params as { agent: AgentId; on: boolean };
+            mockMcp[agent] = on;
+          }
+          const command = ["/Applications/Termlab.app/Contents/MacOS/termlabd", "mcp"];
+          return {
+            command,
+            clients: (["claude", "codex", "gemini"] as AgentId[]).map((agent) => ({
+              agent,
+              installed: agents.some((a) => a.agent === agent && a.installed),
+              registered: !!mockMcp[agent],
+              registeredCommand: mockMcp[agent] ? command.join(" ") : null,
+              outdated: false,
+            })),
+          };
+        }
         // A pretend install: Gemini succeeds after a few seconds, anything else fails.
         case "installAgent": {
           const agent = req.params?.agent as AgentId;
