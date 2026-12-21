@@ -809,8 +809,11 @@ function Tile({
 }
 
 function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, online, startNew, menu }: Shared) {
-    const [tab, setTab] = useState<'queue' | 'all'>('queue');
+    // As in the sidebar: All is the default and leaves out held sessions; they're under On hold.
+    const [tab, setTab] = useState<'all' | 'queue' | 'on_hold'>('all');
     const queue = sessions.filter((s) => !s.on_hold && s.status === 'needs_you');
+    const held = sessions.filter(FILTERS.on_hold.test);
+    const listed = tab === 'on_hold' ? held : sessions.filter(FILTERS.all.test);
     const canStart = machines.some((m) => m.online && (live.projects[m.id]?.projects.length ?? 0) > 0);
 
     return (
@@ -834,8 +837,10 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
                     value={tab}
                     onChange={setTab}
                     options={[
-                        { value: 'queue', label: `Needs you · ${queue.length}` },
-                        { value: 'all', label: 'All sessions' },
+                        { value: 'all' as const, label: 'All' },
+                        { value: 'queue' as const, label: `Needs you · ${queue.length}` },
+                        // Only when something is held (or it's open), so the bar stays roomy.
+                        ...(held.length > 0 || tab === 'on_hold' ? [{ value: 'on_hold' as const, label: `On hold · ${held.length}` }] : []),
                     ]}
                 />
             </div>
@@ -878,12 +883,18 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
                     </div>
                 )}
 
-                {tab === 'all' &&
-                    (sessions.length === 0 ? (
-                        <EmptyState machines={machines} filtered={false} />
+                {tab !== 'queue' &&
+                    (listed.length === 0 ? (
+                        tab === 'on_hold' ? (
+                            <p className="sidebar-note">No sessions on hold.</p>
+                        ) : sessions.length === 0 ? (
+                            <EmptyState machines={machines} filtered={false} />
+                        ) : (
+                            <p className="sidebar-note">Every session is on hold.</p>
+                        )
                     ) : (
                         <div className="flex flex-col gap-1">
-                            {projectGroups(sessions, machines, live.projects, machineId, false).map(({ key, name: project, list }) => (
+                            {projectGroups(listed, machines, live.projects, machineId, false).map(({ key, name: project, list }) => (
                                 <section key={key} aria-label={project} className="flex flex-col gap-px">
                                     <div className="flex items-center gap-2 px-2 pt-2 pb-1">
                                         <span className="section-heading">{project}</span>
@@ -897,7 +908,6 @@ function PhoneLayout({ live, sessions, machines, machineId, setMachineId, open, 
                                                 <span className="row-meta">
                                                     <StatusDot status={s.status} />
                                                     <StatusText status={s.status} />
-                                                    {s.on_hold && <span className="text-faint">· On hold</span>}
                                                     {!online(s) && <span className="text-faint">· {s.machine} offline</span>}
                                                 </span>
                                             </span>
