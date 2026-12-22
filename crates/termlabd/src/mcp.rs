@@ -20,11 +20,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use termlab_core::adapter::AgentInfo;
 use termlab_core::ipc::{Client, DaemonInfo, PROTOCOL_VERSION, Request};
+use termlab_core::model::PlanUsage;
 use termlab_core::model::{
     AgentId, ApprovalChoice, Folder, FolderId, PermissionPreset, SessionId, SessionStatus,
     SessionView, TermSize,
 };
 use termlab_core::service::StartMode;
+use termlab_core::transcript::{TimelineEntry, TimelineKind};
 use termlab_core::{DataDirs, LaunchOptions, OutputText, StartRequest};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -61,6 +63,8 @@ const ARRIVAL_CHECK: Duration = Duration::from_secs(4);
 const DEFAULT_LINES: usize = 60;
 const MAX_LINES: usize = 2000;
 const MAX_DIFF_CHARS: usize = 100_000;
+const DEFAULT_TRANSCRIPT_CHARS: usize = 30_000;
+const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 const INSTRUCTIONS: &str = "Termlab runs coding agents (Claude Code, Codex, OpenCode, Gemini CLI, \
 Copilot, Cursor, Amp, Qwen, Goose, Crush, Aider, …) in real terminals that the user can watch and \
@@ -69,7 +73,8 @@ list_agents shows which are installed with their models and permission modes; st
 one on a task (in this project unless you pass cwd); wait_for waits until sub-agents finish their \
 turn or need an approval; read_output shows what one did; send_message gives it a follow-up; \
 answer_approval answers its permission prompts; restart_session switches its model or permission \
-mode; stop_session stops it. To run several in parallel, start them all, then wait_for with \
+mode; stop_session stops it; plan_usage shows which agents' subscription limits have room left; \
+read_transcript shows a Claude Code or Codex session's whole conversation. To run several in parallel, start them all, then wait_for with \
 until=\"any\" or \"all\". Permission modes: ask_first (asks before edits and commands), auto_edit \
 (edits files, asks before commands), full_auto (never asks: also called auto mode, yolo or bypass \
 permissions). Sessions keep running after this conversation ends unless you stop them.";
@@ -282,7 +287,16 @@ fn tools() -> Value {
         "maximum": MAX_LINES,
         "description": "How many of the last lines of terminal output to return (default 60).",
     });
-    json!([
+    let scope = json!({
+        "type": "string",
+        "enum": ["mine", "project"],
+        "description": "mine (default): the sub-agents you started. project: every session in the project, the user's own included. Your own session is always left out.",
+    });
+    let project = json!({
+        "type": "string",
+        "description": "The project's id (from list_projects), folder path, or name. Default: the project this server runs in.",
+    });
+    let mut list = json!([
         {
             "name": "list_agents",
             "title": "List agents",
@@ -445,6 +459,86 @@ fn tools() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
+            "name": "plan_usage",
+            "title": "Plan usage",
+            "description": "How much of each agent's subscription limits is used (e.g. Claude Code's 5-hour and weekly windows, Codex's), when they reset, and the plan, as the agents last reported them. Use it to pick an agent with room left before delegating.",
+            "inputSchema": { "type": "object", "properties": {
+                "refresh": { "type": "boolean", "description": "Ask the agents again first (takes a few seconds; each is asked at most every 20 seconds)." },
+            }},
+            "annotations": { "readOnlyHint": true, "openWorldHint": true },
+        },
+        {
+            "name": "read_transcript",
+            "title": "A session's conversation",
+            "description": "A Claude Code or Codex session's conversation from the agent's own record: prompts, its messages, tool calls (commands, file edits) and hook events, oldest first. With subagent, what one of the agent's own sub-agents did (ids from get_session). Other agents keep no record Termlab can read: use read_output for them.",
+            "inputSchema": { "type": "object", "required": ["session"], "properties": {
+                "session": session,
+                "subagent": { "type": "string", "description": "The id of one of the agent's own sub-agents (get_session lists them)." },
+                "kinds": { "type": "array", "items": { "type": "string", "enum": ["prompt", "message", "tool", "hook"] }, "description": "Only these kinds of entries (default all)." },
+                "max_chars": { "type": "integer", "minimum": 1000, "maximum": MAX_TRANSCRIPT_CHARS, "description": "At most this much text (default 30000): the latest entries are kept." },
+            }},
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "find_conversations",
+            "title": "Find past conversations",
+            "description": "Past conversations the installed agents recorded (Claude Code, Codex, OpenCode, Gemini, …), newest first, with the agentSessionId that start_agent's resume_agent_session_id or fork_agent_session_id takes. Also says whether Termlab already has a session for it or it's running outside Termlab.",
+            "inputSchema": { "type": "object", "properties": {
+                "project": project,
+                "everywhere": { "type": "boolean", "description": "Search every folder on this computer instead of one project." },
+                "agent": { "type": "string", "description": "Only this agent's conversations." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Default 50." },
+            }},
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "broadcast",
+            "title": "Message several sessions",
+            "description": "Sends the same message to every running session in scope, as send_message would to each.",
+            "inputSchema": { "type": "object", "required": ["text"], "properties": {
+                "text": { "type": "string", "description": "The message (or one of the agents' slash commands)." },
+                "scope": scope,
+                "project": { "type": "string", "description": "With scope project: which project (default: the one this server runs in)." },
+            }},
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true },
+        },
+        {
+            "name": "stop_idle",
+            "title": "Stop idle sessions",
+            "description": "Stops the sessions in scope that are running but idle (waiting for a prompt). They stay in Termlab and can be restarted.",
+            "inputSchema": { "type": "object", "properties": {
+                "scope": scope,
+                "project": { "type": "string", "description": "With scope project: which project (default: the one this server runs in)." },
+            }},
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "add_project",
+            "title": "Add a project",
+            "description": "Adds a folder to Termlab as a project (start_agent with cwd also does this). Returns the project, also when it was already added.",
+            "inputSchema": { "type": "object", "required": ["path"], "properties": {
+                "path": { "type": "string", "description": "The folder, absolute or relative to this server's folder." },
+            }},
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "list_projects",
+            "title": "List projects",
+            "description": "Termlab's projects (the folders in its sidebar), with how many sessions each has and how many are running. current marks the project this server runs in.",
+            "inputSchema": { "type": "object", "properties": {}},
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "remove_project",
+            "title": "Remove a project",
+            "description": "Removes a project from Termlab, with its sessions and their saved output. The folder on disk and the agents' own conversation histories are not touched. Refused while its sessions run, unless stop_sessions is true; never for the project you run in while your own session is in it.",
+            "inputSchema": { "type": "object", "required": ["project"], "properties": {
+                "project": { "type": "string", "description": "The project's id (from list_projects), its folder path, or its name when only one project has it." },
+                "stop_sessions": { "type": "boolean", "description": "Stop its running sessions first." },
+            }},
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+        },
+        {
             "name": "update_session",
             "title": "Rename or hold a session",
             "description": "Renames a session in Termlab, or puts it on hold (it keeps running but no longer asks the user for attention) or takes it off hold.",
@@ -455,7 +549,27 @@ fn tools() -> Value {
             }},
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
         },
-    ])
+    ]);
+    // preview_command takes start_agent's arguments.
+    let tools = list.as_array_mut().expect("tools array");
+    let mut start_schema = tools
+        .iter()
+        .find(|t| t["name"] == "start_agent")
+        .map(|t| t["inputSchema"].clone())
+        .expect("start_agent schema");
+    if let Some(props) = start_schema["properties"].as_object_mut() {
+        for key in ["wait", "timeout_seconds", "lines", "notify"] {
+            props.remove(key);
+        }
+    }
+    tools.push(json!({
+        "name": "preview_command",
+        "title": "Preview a start",
+        "description": "The command line start_agent would run for these arguments, without starting anything. The project must already be in Termlab.",
+        "inputSchema": start_schema,
+        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    }));
+    list
 }
 
 // ---- state and calls ----------------------------------------------------------------
@@ -553,6 +667,15 @@ impl State {
             "stop_session" => self.stop_session(args).await,
             "get_diff" => self.get_diff(args).await,
             "update_session" => self.update_session(args).await,
+            "list_projects" => self.list_projects().await,
+            "plan_usage" => self.plan_usage(args).await,
+            "read_transcript" => self.read_transcript(args).await,
+            "find_conversations" => self.find_conversations(args).await,
+            "broadcast" => self.broadcast(args).await,
+            "stop_idle" => self.stop_idle(args).await,
+            "add_project" => self.add_project(args).await,
+            "preview_command" => self.preview_command(args).await,
+            "remove_project" => self.remove_project(args).await,
             other => Err(format!("unknown tool: {other}")),
         }
     }
@@ -625,6 +748,11 @@ impl State {
 
     /// The Termlab project for a folder, added when it isn't one yet.
     async fn folder_for(&self, cwd: Option<&str>) -> Result<FolderId, String> {
+        Ok(self.folder_lookup(cwd, true).await?.id)
+    }
+
+    /// The Termlab project for a folder (default: this server's), added when `add` is set.
+    async fn folder_lookup(&self, cwd: Option<&str>, add: bool) -> Result<Folder, String> {
         let base = self.cwd.clone();
         let path = match cwd.map(str::trim).filter(|c| !c.is_empty()) {
             Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
@@ -637,15 +765,19 @@ impl State {
             .canonicalize()
             .map_err(|_| format!("{} isn't a folder", path.display()))?;
         let folders: Vec<Folder> = self.call_as(Request::ListFolders).await?;
-        if let Some(f) = folders.iter().find(|f| f.path == path) {
-            return Ok(f.id);
+        if let Some(f) = folders.into_iter().find(|f| f.path == path) {
+            return Ok(f);
         }
-        let added: Folder = self
-            .call_as(Request::AddFolder {
-                path: path.to_string_lossy().into_owned(),
-            })
-            .await?;
-        Ok(added.id)
+        if !add {
+            return Err(format!(
+                "{} isn't a Termlab project yet: add it with add_project",
+                path.display()
+            ));
+        }
+        self.call_as(Request::AddFolder {
+            path: path.to_string_lossy().into_owned(),
+        })
+        .await
     }
 
     // ---- reading -----------------------------------------------------------------
@@ -908,6 +1040,31 @@ impl State {
     }
 
     async fn start_agent(&self, args: &Value, progress: &Progress) -> ToolResult {
+        let (request, later) = self.start_request(args, true).await?;
+        let id = SessionId::new();
+        let since = termlab_core::model::now_ms();
+        let _: SessionView = self
+            .call_as(Request::StartSession {
+                request,
+                id: Some(id),
+            })
+            .await?;
+        self.remember(id);
+        let mut fresh = START_GRACE;
+        if let Some(text) = &later {
+            self.send_when_ready(id, text, None).await?;
+            fresh = MESSAGE_GRACE;
+        }
+        self.after_start(id, since, fresh, args, progress).await
+    }
+
+    /// start_agent's arguments as a start request, plus the prompt to type in once the agent
+    /// is ready (for agents that can't start with one).
+    async fn start_request(
+        &self,
+        args: &Value,
+        add_folder: bool,
+    ) -> Result<(StartRequest, Option<String>), String> {
         let agent = parse_agent(str_arg(args, "agent").ok_or("agent is required")?)?;
         let info = self.agent_info(agent).await?;
         let permission = match str_arg(args, "permission") {
@@ -939,7 +1096,10 @@ impl State {
             },
             (None, None) => StartMode::New,
         };
-        let folder_id = self.folder_for(str_arg(args, "cwd")).await?;
+        let folder_id = self
+            .folder_lookup(str_arg(args, "cwd"), add_folder)
+            .await?
+            .id;
         // Agents that can't start with a message get it typed in once they're ready.
         // (A terminal's "first message" is a command: typed in too.)
         let at_launch = info.initial_prompt && mode == StartMode::New && agent != AgentId::Shell;
@@ -963,21 +1123,7 @@ impl State {
             mode,
             parent: self.parent().await,
         };
-        let id = SessionId::new();
-        let since = termlab_core::model::now_ms();
-        let _: SessionView = self
-            .call_as(Request::StartSession {
-                request,
-                id: Some(id),
-            })
-            .await?;
-        self.remember(id);
-        let mut fresh = START_GRACE;
-        if let Some(text) = &later {
-            self.send_when_ready(id, text, None).await?;
-            fresh = MESSAGE_GRACE;
-        }
-        self.after_start(id, since, fresh, args, progress).await
+        Ok((request, later))
     }
 
     /// What a call that started or prompted a session returns: at once, or after waiting.
@@ -1256,6 +1402,393 @@ impl State {
         Ok(json!({ "removed": id }))
     }
 
+    async fn list_projects(&self) -> ToolResult {
+        let folders: Vec<Folder> = self.call_as(Request::ListFolders).await?;
+        let sessions = self.sessions().await?;
+        let here = self.cwd.as_deref().and_then(|p| p.canonicalize().ok());
+        let list: Vec<Value> = folders
+            .iter()
+            .map(|f| {
+                let inside = sessions.iter().filter(|v| v.record.folder_id == f.id);
+                json!({
+                    "id": f.id,
+                    "name": f.name,
+                    "path": f.path,
+                    "sessions": inside.clone().count(),
+                    "running": inside.filter(|v| v.live).count(),
+                    "current": here.as_deref() == Some(f.path.as_path()),
+                })
+            })
+            .collect();
+        Ok(json!({ "projects": list }))
+    }
+
+    /// A project by id, folder path or unique name.
+    async fn project_arg(&self, args: &Value) -> Result<Folder, String> {
+        let text = args
+            .get("project")
+            .and_then(|v| match v {
+                Value::Number(n) => Some(n.to_string()),
+                Value::String(s) => Some(s.trim().to_string()),
+                _ => None,
+            })
+            .filter(|t| !t.is_empty())
+            .ok_or("project is required")?;
+        let folders: Vec<Folder> = self.call_as(Request::ListFolders).await?;
+        if let Some(f) = text
+            .parse::<FolderId>()
+            .ok()
+            .and_then(|id| folders.iter().find(|f| f.id == id))
+        {
+            return Ok(f.clone());
+        }
+        let path = Path::new(&text);
+        if path.is_absolute() || text.contains('/') || text.contains('\\') {
+            let full = match (path.is_absolute(), self.cwd.as_deref()) {
+                (true, _) => path.to_path_buf(),
+                (false, Some(base)) => base.join(path),
+                (false, None) => return Err("pass the project's path as an absolute path".into()),
+            };
+            let full = full.canonicalize().unwrap_or(full);
+            return folders
+                .into_iter()
+                .find(|f| f.path == full)
+                .ok_or_else(|| format!("{} isn't a Termlab project", full.display()));
+        }
+        let named: Vec<&Folder> = folders.iter().filter(|f| f.name == text).collect();
+        match named.as_slice() {
+            [f] => Ok((*f).clone()),
+            [] => Err(format!("no project is called {text}: see list_projects")),
+            _ => Err(format!(
+                "several projects are called {text}: give its id or path"
+            )),
+        }
+    }
+
+    async fn remove_project(&self, args: &Value) -> ToolResult {
+        let folder = self.project_arg(args).await?;
+        let stop = bool_arg(args, "stop_sessions").unwrap_or(false);
+        let inside: Vec<SessionView> = self
+            .sessions()
+            .await?
+            .into_iter()
+            .filter(|v| v.record.folder_id == folder.id)
+            .collect();
+        let me = self.parent().await;
+        if inside.iter().any(|v| Some(v.record.id) == me) {
+            return Err(format!(
+                "{} is the project your own session runs in",
+                folder.name
+            ));
+        }
+        let running: Vec<SessionId> = inside
+            .iter()
+            .filter(|v| v.live)
+            .map(|v| v.record.id)
+            .collect();
+        if !running.is_empty() {
+            if !stop {
+                let ids: Vec<String> = running.iter().map(|id| id.to_string()).collect();
+                return Err(format!(
+                    "{} has running sessions ({}): stop them, or pass stop_sessions: true",
+                    folder.name,
+                    ids.join(", ")
+                ));
+            }
+            for id in &running {
+                self.call(Request::Stop { id: *id }).await?;
+            }
+            for _ in 0..100 {
+                let still = self
+                    .sessions()
+                    .await?
+                    .iter()
+                    .any(|v| v.live && v.record.folder_id == folder.id);
+                if !still {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        self.call(Request::RemoveFolder { id: folder.id }).await?;
+        self.mine
+            .lock()
+            .expect("mine lock")
+            .retain(|s| !inside.iter().any(|v| v.record.id == *s));
+        Ok(json!({
+            "removed": { "id": folder.id, "name": folder.name, "path": folder.path },
+            "sessions_removed": inside.len(),
+            "stopped": running.len(),
+        }))
+    }
+
+    async fn plan_usage(&self, args: &Value) -> ToolResult {
+        let before: Vec<PlanUsage> = self.call_as(Request::PlanUsage).await?;
+        let usage: Vec<PlanUsage> = if bool_arg(args, "refresh").unwrap_or(false) {
+            let _: Value = self.call(Request::RefreshPlanUsage).await?;
+            // The agents answer in the background: wait until each has, or a while.
+            let asked = termlab_core::model::now_ms();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let now: Vec<PlanUsage> = self.call_as(Request::PlanUsage).await?;
+                let fresh = !now.is_empty() && now.iter().all(|u| u.updated_at >= asked);
+                if fresh || Instant::now() >= deadline {
+                    break now;
+                }
+            }
+        } else {
+            before
+        };
+        let now = termlab_core::model::now_ms();
+        let agents: Vec<Value> = usage
+            .iter()
+            .map(|u| {
+                let windows: Vec<Value> = u
+                    .windows
+                    .iter()
+                    .map(|w| {
+                        json!({
+                            "window": w.label.clone().unwrap_or_else(|| window_name(&w.id)),
+                            "usedPercent": (w.used_percentage * 10.0).round() / 10.0,
+                            "resets": w.resets_at.map(|at| relative(at, now)),
+                        })
+                    })
+                    .collect();
+                let mut out = json!({
+                    "agent": u.agent,
+                    "plan": u.plan,
+                    "windows": windows,
+                    "reported": relative(u.updated_at, now),
+                });
+                if let Some(c) = u.connected {
+                    out["signedIn"] = json!(c);
+                }
+                if let Some(n) = &u.note {
+                    out["note"] = json!(n);
+                }
+                out
+            })
+            .collect();
+        let mut out = json!({ "agents": agents });
+        if agents_empty(&out) {
+            out["note"] = json!(
+                "No agent has reported its limits yet. Claude Code and Codex report them while they run; pass refresh to ask now."
+            );
+        }
+        Ok(out)
+    }
+
+    async fn read_transcript(&self, args: &Value) -> ToolResult {
+        let id = self.session_arg(args).await?;
+        let subagent = str_arg(args, "subagent")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let entries: Vec<TimelineEntry> = match subagent {
+            Some(sub) => {
+                self.call_as(Request::SubagentTimeline {
+                    id,
+                    subagent: sub.to_string(),
+                })
+                .await?
+            }
+            None => self.call_as(Request::Timeline { id }).await?,
+        };
+        let kinds: Option<Vec<String>> = args.get("kinds").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_lowercase)
+                .collect()
+        });
+        let budget = args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .map_or(DEFAULT_TRANSCRIPT_CHARS, |n| {
+                (n as usize).clamp(1000, MAX_TRANSCRIPT_CHARS)
+            });
+        let wanted: Vec<&TimelineEntry> = entries
+            .iter()
+            .filter(|e| {
+                kinds
+                    .as_ref()
+                    .is_none_or(|k| k.iter().any(|k| *k == kind_name(&e.kind)))
+            })
+            .collect();
+        let now = termlab_core::model::now_ms();
+        let (picked, omitted) = take_latest(&wanted, budget, |e| e.text.chars().count() + 24);
+        let list: Vec<Value> = picked
+            .iter()
+            .map(|e| {
+                json!({
+                    "when": relative(e.at, now),
+                    "kind": kind_name(&e.kind),
+                    "text": e.text,
+                })
+            })
+            .collect();
+        let mut out = json!({ "session": id, "entries": list });
+        if let Some(sub) = subagent {
+            out["subagent"] = json!(sub);
+        }
+        if omitted > 0 {
+            out["omitted"] = json!(format!(
+                "{omitted} earlier entries left out: raise max_chars or narrow kinds"
+            ));
+        }
+        if entries.is_empty() && subagent.is_some() {
+            out["note"] = json!("No record of that sub-agent: get_session lists them.");
+        } else if entries.is_empty() {
+            let v = self.session(id).await?;
+            out["note"] = json!(
+                if matches!(v.record.agent, AgentId::Claude | AgentId::Codex) {
+                    "Nothing recorded yet."
+                } else {
+                    "Termlab can't read this agent's conversation: use read_output."
+                }
+            );
+        }
+        Ok(out)
+    }
+
+    async fn find_conversations(&self, args: &Value) -> ToolResult {
+        let everywhere = bool_arg(args, "everywhere").unwrap_or(false);
+        let folder_id = if everywhere {
+            None
+        } else {
+            Some(match str_arg(args, "project") {
+                Some(_) => self.project_arg(args).await?.id,
+                None => self.folder_lookup(None, false).await?.id,
+            })
+        };
+        let agent = str_arg(args, "agent").map(parse_agent).transpose()?;
+        let limit = args
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(50, |n| (n as usize).clamp(1, 500));
+        let found: Vec<Value> = self
+            .call_as(Request::Discover {
+                folder_id,
+                everywhere,
+            })
+            .await?;
+        let now = termlab_core::model::now_ms();
+        let list: Vec<Value> = found
+            .into_iter()
+            .filter(|d| {
+                agent.is_none_or(|a| d.get("agent").and_then(Value::as_str) == Some(a.as_str()))
+            })
+            .take(limit)
+            .map(|d| {
+                let mut out = json!({
+                    "agent": d["agent"],
+                    "agentSessionId": d["agentSessionId"],
+                    "title": d["title"],
+                    "folder": d["cwd"],
+                    "lastActive": d["lastActivityAt"].as_i64().map(|at| relative(at, now)),
+                });
+                if !d["termlabSession"].is_null() {
+                    out["termlabSession"] = d["termlabSession"].clone();
+                }
+                if d["runningElsewhere"].as_bool() == Some(true) {
+                    out["runningOutsideTermlab"] = json!(true);
+                }
+                out
+            })
+            .collect();
+        Ok(json!({ "conversations": list }))
+    }
+
+    /// The running sessions a scope covers, never the caller's own.
+    async fn scoped(&self, args: &Value) -> Result<Vec<SessionView>, String> {
+        let parent = self.parent().await;
+        let folder = match str_arg(args, "scope").unwrap_or("mine") {
+            "mine" => None,
+            "project" => Some(match str_arg(args, "project") {
+                Some(_) => self.project_arg(args).await?.id,
+                None => self.folder_lookup(None, false).await?.id,
+            }),
+            other => return Err(format!("scope is mine or project, not {other}")),
+        };
+        Ok(self
+            .sessions()
+            .await?
+            .into_iter()
+            .filter(|v| v.live && Some(v.record.id) != parent)
+            .filter(|v| match folder {
+                Some(f) => v.record.folder_id == f,
+                None => self.is_mine(v, parent),
+            })
+            .collect())
+    }
+
+    async fn broadcast(&self, args: &Value) -> ToolResult {
+        let text = str_arg(args, "text")
+            .filter(|t| !t.trim().is_empty())
+            .ok_or("text is required")?;
+        let mut sent = Vec::new();
+        let mut failed = Vec::new();
+        for v in self.scoped(args).await? {
+            let id = v.record.id;
+            match self
+                .call(Request::SendMessage {
+                    id,
+                    text: text.to_string(),
+                })
+                .await
+            {
+                Ok(_) => sent.push(id),
+                Err(e) => failed.push(json!({ "session": id, "error": e })),
+            }
+        }
+        let mut out = json!({ "sentTo": sent });
+        if !failed.is_empty() {
+            out["failed"] = json!(failed);
+        }
+        if sent.is_empty() && failed.is_empty() {
+            out["note"] = json!("No running sessions in scope.");
+        }
+        Ok(out)
+    }
+
+    async fn stop_idle(&self, args: &Value) -> ToolResult {
+        let idle: Vec<SessionId> = self
+            .scoped(args)
+            .await?
+            .into_iter()
+            .filter(|v| v.record.status == SessionStatus::Idle)
+            .map(|v| v.record.id)
+            .collect();
+        for id in &idle {
+            self.call(Request::Stop { id: *id }).await?;
+        }
+        Ok(json!({ "stopped": idle }))
+    }
+
+    async fn add_project(&self, args: &Value) -> ToolResult {
+        let path = str_arg(args, "path")
+            .filter(|p| !p.trim().is_empty())
+            .ok_or("path is required")?;
+        let f = self.folder_lookup(Some(path), true).await?;
+        Ok(json!({ "id": f.id, "name": f.name, "path": f.path }))
+    }
+
+    async fn preview_command(&self, args: &Value) -> ToolResult {
+        let (request, later) = self.start_request(args, false).await?;
+        let command: String = self
+            .call_as(Request::PreviewCommand {
+                request,
+                id: SessionId::new(),
+            })
+            .await?;
+        let mut out = json!({ "command": command });
+        if later.is_some() {
+            out["note"] = json!(
+                "This agent can't start with a prompt: start_agent types it in once the agent is ready."
+            );
+        }
+        Ok(out)
+    }
+
     async fn get_diff(&self, args: &Value) -> ToolResult {
         let id = self.session_arg(args).await?;
         let diff: String = self.call_as(Request::Diff { id }).await?;
@@ -1462,6 +1995,68 @@ fn first_line(text: &str) -> String {
     match line.char_indices().nth(80) {
         Some((i, _)) => format!("{}…", &line[..i]),
         None => line.to_string(),
+    }
+}
+
+fn agents_empty(out: &Value) -> bool {
+    out["agents"].as_array().is_none_or(Vec::is_empty)
+}
+
+fn window_name(id: &str) -> String {
+    match id {
+        "five_hour" => "5 hours".into(),
+        "seven_day" => "week".into(),
+        "spend_limit" => "spend limit".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn kind_name(kind: &TimelineKind) -> &'static str {
+    match kind {
+        TimelineKind::Prompt => "prompt",
+        TimelineKind::Tool => "tool",
+        TimelineKind::Message => "message",
+        TimelineKind::Hook => "hook",
+    }
+}
+
+/// The latest items whose sizes fit in `budget` (at least one), oldest first, and how many
+/// earlier ones were left out.
+fn take_latest<T: Copy>(items: &[T], budget: usize, size: impl Fn(T) -> usize) -> (Vec<T>, usize) {
+    let mut used = 0;
+    let mut start = items.len();
+    while start > 0 {
+        let s = size(items[start - 1]);
+        if used + s > budget && start < items.len() {
+            break;
+        }
+        used += s;
+        start -= 1;
+    }
+    (items[start..].to_vec(), start)
+}
+
+/// A time relative to now: "3 min ago", "in 2 h 5 min".
+fn relative(at: i64, now: i64) -> String {
+    let secs = (at - now).abs() / 1000;
+    let span = if secs < 60 {
+        "under a minute".to_string()
+    } else if secs < 3600 {
+        format!("{} min", secs / 60)
+    } else if secs < 48 * 3600 {
+        let (h, m) = (secs / 3600, secs % 3600 / 60);
+        if m == 0 {
+            format!("{h} h")
+        } else {
+            format!("{h} h {m} min")
+        }
+    } else {
+        format!("{} days", secs / 86_400)
+    };
+    if at >= now {
+        format!("in {span}")
+    } else {
+        format!("{span} ago")
     }
 }
 
@@ -1730,10 +2325,30 @@ mod tests {
     }
 
     #[test]
+    fn transcripts_keep_the_latest_entries_that_fit() {
+        let sizes = [5, 5, 5, 5];
+        assert_eq!(take_latest(&sizes, 12, |s| s), (vec![5, 5], 2));
+        assert_eq!(take_latest(&sizes, 100, |s| s), (vec![5, 5, 5, 5], 0));
+        // One entry larger than the budget is still returned.
+        assert_eq!(take_latest(&[50], 10, |s| s), (vec![50], 0));
+        assert_eq!(take_latest::<usize>(&[], 10, |s| s), (vec![], 0));
+    }
+
+    #[test]
+    fn times_read_relative_to_now() {
+        let now = 1_000_000_000;
+        assert_eq!(relative(now - 30_000, now), "under a minute ago");
+        assert_eq!(relative(now - 5 * 60_000, now), "5 min ago");
+        assert_eq!(relative(now + 125 * 60_000, now), "in 2 h 5 min");
+        assert_eq!(relative(now + 3 * 3_600_000, now), "in 3 h");
+        assert_eq!(relative(now - 3 * 86_400_000, now), "3 days ago");
+    }
+
+    #[test]
     fn every_tool_has_a_schema() {
         let tools = tools();
         let tools = tools.as_array().unwrap();
-        assert!(tools.len() >= 15);
+        assert!(tools.len() >= 24);
         for t in tools {
             assert!(t["name"].is_string());
             assert_eq!(t["inputSchema"]["type"], "object");

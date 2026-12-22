@@ -53,6 +53,15 @@ Termlab as a project).
 | `stop_session` | Stops a session, and with `remove` removes it from Termlab. |
 | `get_diff` | The git diff of the session's folder since it started. |
 | `update_session` | Renames a session or puts it on hold. |
+| `broadcast` | Sends one message to every running sub-agent (`scope: mine`) or every session in the project (`scope: project`). |
+| `stop_idle` | Stops the idle sessions in the same scopes. |
+| `read_transcript` | A Claude Code or Codex session's whole conversation (prompts, messages, tool calls), or with `subagent` what one of its own sub-agents did. |
+| `plan_usage` | Each agent's subscription limits: how much is used and when it resets (`refresh` asks again). |
+| `find_conversations` | Past conversations the agents recorded, with the id `start_agent` resumes or forks. |
+| `preview_command` | The command line `start_agent` would run, without starting it. |
+| `add_project` | Adds a folder to Termlab as a project. |
+| `list_projects` | Termlab's projects, with their session counts. |
+| `remove_project` | Removes a project from Termlab with its sessions (not the folder on disk); `stop_sessions` stops its running sessions first. |
 
 Permission modes are Termlab's: `ask_first` (asks before edits and commands), `auto_edit` (edits
 files, asks before commands) and `full_auto` (never asks; "auto mode", "yolo" and "bypass" mean
