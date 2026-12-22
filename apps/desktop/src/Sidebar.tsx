@@ -530,9 +530,12 @@ function SessionRow({ session: s, depth = 0, picked, picking, onPickClick, onMen
   // In one of the other panes.
   const shown = !selected && store.view === "focus" && store.paneIds.includes(s.id);
   const ref = useRef<HTMLButtonElement>(null);
-  // Keep the selected session visible (e.g. when moving with PgUp / PgDn).
+  // Keep the selected session visible (e.g. when moving with PgUp / PgDn). Not when the app
+  // picked it because the open one was removed: the list stays where you were working in it.
+  const { selectedByFallback } = store;
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: "nearest" });
+    if (selected && !selectedByFallback) ref.current?.scrollIntoView({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
   // The daemon also retains recent history; the sidebar only shows active work.
   const subagents = s.live ? (s.subagents ?? []).filter((a) => a.running) : [];

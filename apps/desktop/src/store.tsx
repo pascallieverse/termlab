@@ -91,6 +91,8 @@ interface Store {
   home: string | null;
   /** The session in the active pane. */
   selectedId: string | null;
+  /** The app chose `selectedId` itself, because the session that was open is gone. */
+  selectedByFallback: boolean;
   /** The focus view's panes: one session, or several split side by side and above each other. */
   layout: Layout | null;
   /** The sessions on screen, left to right and top to bottom. */
@@ -254,6 +256,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const savedPanes = paneGroups[paneGroup];
   const panes = useMemo(() => (loaded ? fitSessions(savedPanes) : savedPanes), [savedPanes, fitSessions, loaded]);
   const selectedId = panes.active;
+  // Only until the fitted layout is saved (below): true in the render where the switch happens.
+  const selectedByFallback = selectedId !== savedPanes.active;
   const paneIds = useMemo(() => leaves(panes.layout), [panes.layout]);
   const updatePanes = useCallback((group: PaneGroup, fn: (p: Panes) => Panes) => {
     setPaneGroups((all) => {
@@ -534,6 +538,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     daemon,
     home,
     selectedId,
+    selectedByFallback,
     layout: panes.layout,
     paneIds,
     view,
