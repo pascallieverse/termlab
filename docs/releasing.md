@@ -93,8 +93,13 @@ reinstall. To replace the key, repeat the three steps; every installed copy then
 manual install of a build with the new public key.
 
 With the secrets set, the workflow adds `updater.conf.json` to the build, signs the update
-packages and uploads `latest.json`, which is what installed copies read. A release only
-reaches them once its draft is published. Builds from before 0.2.2, and development
+packages and uploads `latest.json`, which is what installed copies read. Once every build
+is in, `apps/desktop/scripts/updater-links.mjs` points its links at the files' download
+links (`github.com/…/releases/download/…`): tauri-action writes API links
+(`api.github.com/…/releases/assets/…`), and GitHub refuses those with "403 Forbidden" after
+60 requests an hour from one IP address. Before publishing, check that every `url` in the
+draft's `latest.json` starts with `https://github.com/`. A release only reaches installed
+copies once its draft is published. Builds from before 0.2.2, and development
 builds, say "This build doesn't update itself": install 0.2.2 or later by hand once.
 
 ## Not there yet
@@ -105,4 +110,4 @@ builds, say "This build doesn't update itself": install 0.2.2 or later by hand o
 - **Windows code signing.**
 - GitHub's Apple Silicon runners are sometimes short: a macOS build can be cancelled with
   "The job was not acquired by Runner". Re-run the failed job
-  (`gh run rerun <run id> --failed`).
+  (`gh run rerun <run id> --failed`): that also re-runs the `updater-links` job.

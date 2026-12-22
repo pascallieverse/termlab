@@ -156,6 +156,20 @@ jobs:
           codesign -d -r - "$app" 2>&1 | tee "$RUNNER_TEMP/requirement.txt"
           grep -Eq 'certificate (root|leaf) = H' "$RUNNER_TEMP/requirement.txt"
 
+  # latest.json, as tauri-action writes it, sends the updater to api.github.com, which
+  # answers "403 Forbidden" after 60 requests an hour from one IP address: point it at the
+  # download links instead. Runs again when a failed build is re-run.
+  updater-links:
+    needs: [draft, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Point latest.json at the download links
+        if: env.UPDATER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/desktop/scripts/updater-links.mjs "$GITHUB_REPOSITORY" "${{ needs.draft.outputs.release_id }}" "$GITHUB_REF_NAME"
+
   # termlab-server: static Linux binaries (x86-64 and arm64) for a VPS, attached to the
   # release, then packaged as a Docker image.
   server:
