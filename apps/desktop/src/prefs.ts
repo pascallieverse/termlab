@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 
 export type CursorStyle = "bar" | "block" | "underline";
+export type ImageFit = "fill" | "fit" | "tile";
 
 export interface Prefs {
   /** A native notification when a session asks for you. */
@@ -22,6 +23,9 @@ export interface Prefs {
   cursorBlink: boolean;
   /** Lines per mouse-wheel / trackpad step, as a multiplier of xterm's default. */
   terminalScrollSpeed: number;
+  /** How strongly the picture behind the terminals shows, in percent. */
+  terminalImageVisibility: number;
+  terminalImageFit: ImageFit;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -35,9 +39,12 @@ export const DEFAULT_PREFS: Prefs = {
   cursorStyle: "block",
   cursorBlink: true,
   terminalScrollSpeed: 1,
+  terminalImageVisibility: 25,
+  terminalImageFit: "fill",
 };
 
 export const FONT_SIZE_RANGE = { min: 10, max: 20 } as const;
+export const IMAGE_VISIBILITY_RANGE = { min: 5, max: 100, step: 5 } as const;
 export const LINE_HEIGHTS = [
   { value: 1, label: "Compact" },
   { value: 1.15, label: "Normal" },
@@ -67,6 +74,7 @@ function sanitize(p: Prefs): Prefs {
   const size = Number(p.terminalFontSize);
   const lineHeight = Number(p.terminalLineHeight);
   const scrollSpeed = Number(p.terminalScrollSpeed);
+  const visibility = Number(p.terminalImageVisibility);
   return {
     notifyNeedsYou: bool(p.notifyNeedsYou, DEFAULT_PREFS.notifyNeedsYou),
     notifyFinished: bool(p.notifyFinished, DEFAULT_PREFS.notifyFinished),
@@ -80,6 +88,10 @@ function sanitize(p: Prefs): Prefs {
     cursorStyle: (["bar", "block", "underline"] as const).includes(p.cursorStyle) ? p.cursorStyle : DEFAULT_PREFS.cursorStyle,
     cursorBlink: bool(p.cursorBlink, DEFAULT_PREFS.cursorBlink),
     terminalScrollSpeed: SCROLL_SPEEDS.some((s) => s.value === scrollSpeed) ? scrollSpeed : DEFAULT_PREFS.terminalScrollSpeed,
+    terminalImageVisibility: Number.isFinite(visibility)
+      ? Math.min(IMAGE_VISIBILITY_RANGE.max, Math.max(IMAGE_VISIBILITY_RANGE.min, Math.round(visibility)))
+      : DEFAULT_PREFS.terminalImageVisibility,
+    terminalImageFit: (["fill", "fit", "tile"] as const).includes(p.terminalImageFit) ? p.terminalImageFit : DEFAULT_PREFS.terminalImageFit,
   };
 }
 

@@ -9,6 +9,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles.css";
 import { App } from "./App";
+import { loadBackgroundImage } from "./backgroundImage";
 import { applyTheme, currentTheme } from "./themes";
 import { installDesktopBehaviour } from "./desktopBehaviour";
 
@@ -21,6 +22,7 @@ async function start() {
   if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     (await import("./devMock")).install();
   }
+  loadBackgroundImage();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <App />

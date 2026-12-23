@@ -327,12 +327,16 @@ export function chooseTheme(id: ThemeId) {
   applyTheme(theme);
 }
 
-/** The colours an xterm.js terminal should use for the current theme. */
-export function terminalTheme() {
+/**
+ * The colours an xterm.js terminal should use for the current theme. `seeThrough` leaves its
+ * background undrawn, for the picture behind it; the colour itself stays, because agents ask
+ * the terminal for it to tell dark from light.
+ */
+export function terminalTheme(seeThrough: boolean) {
   const { ansi, tokens: t } = currentTheme();
   return {
     ...ansi,
-    background: t.terminal,
+    background: seeThrough ? `${t.terminal}00` : t.terminal,
     foreground: t.text,
     cursor: t.text,
     cursorAccent: t.terminal,

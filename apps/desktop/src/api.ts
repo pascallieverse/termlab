@@ -430,6 +430,11 @@ export const api = {
   removeFolder: (id: number) => call<null>("removeFolder", { id }),
   /** A project's notes, by its folder's path. */
   readProjectNotes: (project: string) => invoke<ProjectNotes>("read_project_notes", { project }),
+  /** The picture behind the terminals; empty when there is none. */
+  backgroundImage: () => invoke<ArrayBuffer>("background_image"),
+  /** Makes a copy of the file at `path` that picture, and returns it. */
+  setBackgroundImage: (path: string) => invoke<ArrayBuffer>("set_background_image", { path }),
+  removeBackgroundImage: () => invoke<null>("remove_background_image"),
   readLabels: () => invoke<LabelBook>("read_labels"),
   /** Makes a label (`id` null) or changes one's name and colour. */
   saveLabel: (id: number | null, name: string, color: string) =>

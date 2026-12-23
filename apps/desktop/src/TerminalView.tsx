@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { api, type AgentId } from "./api";
+import { BACKGROUND_IMAGE_EVENT, hasBackgroundImage } from "./backgroundImage";
 import { THEME_EVENT, terminalTheme } from "./themes";
 import { claudeNewlineHandler } from "./terminalKeys";
 import { PREFS_EVENT, getPrefs } from "./prefs";
@@ -104,7 +105,8 @@ export function TerminalView({
         cursorBlink: prefs.cursorBlink,
         cursorStyle: prefs.cursorStyle,
         allowProposedApi: false,
-        theme: terminalTheme(),
+        allowTransparency: hasBackgroundImage(),
+        theme: terminalTheme(hasBackgroundImage()),
         // OSC 8 hyperlinks (Claude Code and others print links this way).
         linkHandler: { activate: (event, text) => openTerminalLink(event, text) },
       });
@@ -293,11 +295,13 @@ export function TerminalView({
 
       // Refit when the container changes size (window, split, inspector), then repaint: the
       // WebGL renderer in the macOS web view can keep showing a stale canvas after a resize.
-      // Follow theme changes.
+      // Follow theme changes, and a background image being set or removed.
       const onTheme = () => {
-        term.options.theme = terminalTheme();
+        term.options.allowTransparency = hasBackgroundImage();
+        term.options.theme = terminalTheme(hasBackgroundImage());
       };
       window.addEventListener(THEME_EVENT, onTheme);
+      window.addEventListener(BACKGROUND_IMAGE_EVENT, onTheme);
       // Follow Settings → Terminal: font size, line height, cursor and scroll speed apply in place.
       const onPrefs = () => {
         const p = getPrefs();
@@ -333,6 +337,7 @@ export function TerminalView({
         el.removeEventListener("paste", onPaste, true);
         stopFileDrop();
         window.removeEventListener(THEME_EVENT, onTheme);
+        window.removeEventListener(BACKGROUND_IMAGE_EVENT, onTheme);
         window.removeEventListener(PREFS_EVENT, onPrefs);
         cancelAnimationFrame(frame);
         if (resizeTimer) clearTimeout(resizeTimer);

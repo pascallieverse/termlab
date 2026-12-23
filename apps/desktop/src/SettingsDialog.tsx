@@ -3,11 +3,13 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { open as openFile } from "@tauri-apps/plugin-dialog";
 import { PERMISSIONS, defaultPermission, setDefaultPermission } from "./agents";
-import { api, type AgentAction, type AgentId, type AgentInfo, type AgentInstall, type PermissionPreset } from "./api";
+import { api, errorText, type AgentAction, type AgentId, type AgentInfo, type AgentInstall, type PermissionPreset } from "./api";
 import { AnimeArtSearch } from "./AnimeArtSearch";
 import { AutomationsSection } from "./AutomationsSection";
 import { ANIME_SOURCES, animeArtEnabled, animeArtSource, setAnimeArtEnabled, setAnimeArtSource } from "./AnimeCard";
+import { BACKGROUND_IMAGE_TYPES, removeBackgroundImage, setBackgroundImage, useHasBackgroundImage } from "./backgroundImage";
 import { Dialog } from "./Dialog";
 import { InstructionsSection } from "./InstructionsSection";
 import { RemoteSection } from "./RemoteSection";
@@ -25,11 +27,13 @@ import {
 import {
   DEFAULT_PREFS,
   FONT_SIZE_RANGE,
+  IMAGE_VISIBILITY_RANGE,
   LINE_HEIGHTS,
   SCROLL_SPEEDS,
   setPrefs,
   usePrefs,
   type CursorStyle,
+  type ImageFit,
 } from "./prefs";
 import { useStore } from "./store";
 import { THEMES, THEME_EVENT, chooseTheme, currentTheme, type ThemeId } from "./themes";
@@ -71,7 +75,7 @@ const SECTIONS: { id: SectionId; label: string; icon: Parameters<typeof Icon>[0]
     desc: "Start sessions here at set times, or when GitHub, CI or another service calls a URL. Kept on your Termlab server.",
   },
   { id: "appearance", label: "Appearance", icon: "palette", desc: "Colours for the app and its terminals, and the header and sidebar extras." },
-  { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor and scrolling in every session's terminal." },
+  { id: "terminal", label: "Terminal", icon: "terminal", desc: "Text, cursor, scrolling and background in every session's terminal." },
   { id: "agents", label: "Agents", icon: "bot", desc: "The coding agents on this computer, and others you can install." },
   {
     id: "subagents",
@@ -468,6 +472,84 @@ const CURSOR_STYLES: { value: CursorStyle; label: string }[] = [
   { value: "underline", label: "Underline" },
 ];
 
+const IMAGE_FITS: { value: ImageFit; label: string }[] = [
+  { value: "fill", label: "Fill" },
+  { value: "fit", label: "Fit" },
+  { value: "tile", label: "Tile" },
+];
+
+/** The picture behind every terminal; the preview above shows it too. */
+function BackgroundImageGroup() {
+  const { toast } = useStore();
+  const prefs = usePrefs();
+  const hasImage = useHasBackgroundImage();
+  const [busy, setBusy] = useState(false);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const choose = () =>
+    run(async () => {
+      const path = await openFile({
+        multiple: false,
+        title: "Choose a background image",
+        filters: [{ name: "Images", extensions: BACKGROUND_IMAGE_TYPES }],
+      });
+      if (typeof path === "string") await setBackgroundImage(path);
+    });
+
+  return (
+    <Group
+      title="Background image"
+      note="Shown behind every session's terminal. Agents that paint their own background cover it there."
+    >
+      <Row title="Image" desc="PNG, JPEG, WebP or GIF, up to 30 MB. Termlab keeps its own copy.">
+        <button className="btn" disabled={busy} onClick={() => void choose()}>
+          {hasImage ? "Change…" : "Choose image…"}
+        </button>
+        {hasImage && (
+          <button className="btn" disabled={busy} onClick={() => void run(removeBackgroundImage)}>
+            Remove
+          </button>
+        )}
+      </Row>
+      {hasImage && (
+        <Row title="Visibility" labelId="st-image-visibility" desc="Lower keeps text easier to read.">
+          <div className="settings-slider">
+            <input
+              type="range"
+              aria-labelledby="st-image-visibility"
+              aria-valuetext={`${prefs.terminalImageVisibility}%`}
+              {...IMAGE_VISIBILITY_RANGE}
+              value={prefs.terminalImageVisibility}
+              onChange={(e) => setPrefs({ terminalImageVisibility: Number(e.target.value) })}
+            />
+            <output className="mono">{prefs.terminalImageVisibility}%</output>
+          </div>
+        </Row>
+      )}
+      {hasImage && (
+        <Row title="Size" labelId="st-image-fit">
+          <Segmented
+            labelledBy="st-image-fit"
+            value={prefs.terminalImageFit}
+            options={IMAGE_FITS}
+            onChange={(v) => setPrefs({ terminalImageFit: v })}
+          />
+        </Row>
+      )}
+    </Group>
+  );
+}
+
 function TerminalSection() {
   const prefs = usePrefs();
   const size = prefs.terminalFontSize;
@@ -476,7 +558,9 @@ function TerminalSection() {
     prefs.terminalLineHeight === DEFAULT_PREFS.terminalLineHeight &&
     prefs.cursorStyle === DEFAULT_PREFS.cursorStyle &&
     prefs.cursorBlink === DEFAULT_PREFS.cursorBlink &&
-    prefs.terminalScrollSpeed === DEFAULT_PREFS.terminalScrollSpeed;
+    prefs.terminalScrollSpeed === DEFAULT_PREFS.terminalScrollSpeed &&
+    prefs.terminalImageVisibility === DEFAULT_PREFS.terminalImageVisibility &&
+    prefs.terminalImageFit === DEFAULT_PREFS.terminalImageFit;
   return (
     <>
       <TerminalPreview />
@@ -524,6 +608,7 @@ function TerminalSection() {
         </Row>
         <SwitchRow title="Blink" checked={prefs.cursorBlink} onChange={(on) => setPrefs({ cursorBlink: on })} />
       </Group>
+      <BackgroundImageGroup />
       <Group title="Scrolling" note="Hold ⌥ Option (Alt) while scrolling to go five times faster still.">
         <Row title="Scroll speed" labelId="st-scroll" desc="Mouse wheel and trackpad">
           <Segmented
@@ -545,6 +630,8 @@ function TerminalSection() {
               cursorStyle: DEFAULT_PREFS.cursorStyle,
               cursorBlink: DEFAULT_PREFS.cursorBlink,
               terminalScrollSpeed: DEFAULT_PREFS.terminalScrollSpeed,
+              terminalImageVisibility: DEFAULT_PREFS.terminalImageVisibility,
+              terminalImageFit: DEFAULT_PREFS.terminalImageFit,
             })
           }
         >

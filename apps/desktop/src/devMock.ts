@@ -60,6 +60,23 @@ function session(p: Partial<Session> & Pick<Session, "id" | "folderId" | "agent"
   };
 }
 
+/** Stands in for a picture chosen in Settings → Terminal → Background image. */
+async function samplePicture(): Promise<ArrayBuffer> {
+  const canvas = new OffscreenCanvas(1600, 1000);
+  const ctx = canvas.getContext("2d")!;
+  const sky = ctx.createLinearGradient(0, 0, 0, 1000);
+  sky.addColorStop(0, "#27408b");
+  sky.addColorStop(0.6, "#e0708a");
+  sky.addColorStop(1, "#ffd08a");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1600, 1000);
+  ctx.fillStyle = "#1b2a4a";
+  ctx.beginPath();
+  for (const [x, y] of [[0, 1000], [0, 700], [350, 380], [650, 720], [1050, 300], [1600, 760], [1600, 1000]]) ctx.lineTo(x, y);
+  ctx.fill();
+  return (await canvas.convertToBlob()).arrayBuffer();
+}
+
 const labelBook: LabelBook = {
   labels: [
     { id: 1, name: "Bug", color: "red" },
@@ -317,6 +334,10 @@ export function install() {
         notes.set(a.project as string, saved);
         return saved;
       }
+      if (cmd === "background_image") return new ArrayBuffer(0);
+      if (cmd === "set_background_image") return samplePicture();
+      if (cmd === "remove_background_image") return null;
+      if (cmd === "plugin:dialog|open" && !(a.options as { directory?: boolean }).directory) return "/Users/demo/Pictures/mountains.png";
       if (cmd === "read_labels") return copyLabels();
       if (cmd === "save_label") {
         const name = (a.name as string).trim().replace(/\s+/g, " ");

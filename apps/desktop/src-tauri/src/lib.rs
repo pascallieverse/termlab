@@ -1,6 +1,7 @@
 //! Tauri shell. Sessions live in `termlabd`; this side only relays requests, events and
 //! terminal output, and owns window-level things (notifications, the dock badge).
 
+mod background_image;
 mod commands;
 mod daemon;
 mod global_instructions;
@@ -56,6 +57,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            background_image::background_image,
+            background_image::set_background_image,
+            background_image::remove_background_image,
             project_env::read_project_env,
             project_env::save_project_env,
             project_notes::read_project_notes,

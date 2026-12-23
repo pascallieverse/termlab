@@ -124,6 +124,7 @@ Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
 - **⌘K command palette** and keyboard shortcuts for everything, all rebindable.
 - **12 themes**, including Tokyo Night, Catppuccin Mocha, Dracula, Gruvbox, Nord and One Dark,
   with adjustable terminal font, line spacing and cursor.
+- **Background image** behind the terminals, as visible as you like: **Settings › Terminal**.
 - **Per-project `.env` editor**: right-click a project and choose **Edit .env…**.
 - **Updates itself** from GitHub releases, after you confirm.
 
