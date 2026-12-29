@@ -67,7 +67,7 @@ const DEFAULT_TRANSCRIPT_CHARS: usize = 30_000;
 const MAX_TRANSCRIPT_CHARS: usize = 200_000;
 
 const INSTRUCTIONS: &str = "Termlab runs coding agents (Claude Code, Codex, OpenCode, Gemini CLI, \
-Copilot, Cursor, Amp, Qwen, Goose, Crush, Aider, …) in real terminals that the user can watch and \
+Copilot, Grok Build, Amp, Qwen, Goose, Crush, Aider, …) in real terminals that the user can watch and \
 take over in the Termlab app. Use these tools to delegate work to them as sub-agents: \
 list_agents shows which are installed with their models and permission modes; start_agent starts \
 one on a task (in this project unless you pass cwd); wait_for waits until sub-agents finish their \
@@ -311,7 +311,7 @@ fn tools() -> Value {
             "title": "Start a sub-agent",
             "description": "Starts a coding agent (e.g. opencode, codex, gemini, claude) in a new Termlab session on a task, as your sub-agent. It runs in its own terminal, which the user can watch in Termlab. Returns its session id at once (or, with wait, when it has finished its turn). The agent works in the same folder as you unless you pass cwd, so give parallel agents separate parts of the work.",
             "inputSchema": { "type": "object", "required": ["agent"], "properties": {
-                "agent": { "type": "string", "description": "Which agent: claude, codex, opencode, gemini, copilot, cursor, amp, qwen, droid, goose, crush, aider, vibe, antigravity, or shell (a plain terminal)." },
+                "agent": { "type": "string", "description": "Which agent: claude, codex, opencode, gemini, copilot, grok, amp, qwen, droid, goose, crush, aider, vibe, antigravity, or shell (a plain terminal)." },
                 "prompt": { "type": "string", "description": "The task. Be complete: the agent knows nothing of your conversation." },
                 "cwd": { "type": "string", "description": "The project folder to run in (default: the folder this server runs in, normally your project)." },
                 "model": model,
@@ -2083,7 +2083,7 @@ fn timeout_arg(args: &Value) -> Duration {
     Duration::from_secs(secs)
 }
 
-/// An agent by its id, command or name ("opencode", "Claude Code", "cursor-agent", "agy").
+/// An agent by its id, command or name ("opencode", "Claude Code", "grok", "agy").
 fn parse_agent(text: &str) -> Result<AgentId, String> {
     let key: String = text
         .to_lowercase()
@@ -2096,7 +2096,8 @@ fn parse_agent(text: &str) -> Result<AgentId, String> {
         "opencode" => AgentId::Opencode,
         "gemini" | "geminicli" => AgentId::Gemini,
         "copilot" | "copilotcli" | "githubcopilot" => AgentId::Copilot,
-        "cursor" | "cursoragent" | "cursorcli" => AgentId::Cursor,
+        // Also by the names it had as the Cursor CLI.
+        "grok" | "grokbuild" | "grokcli" | "cursor" | "cursoragent" | "cursorcli" => AgentId::Grok,
         "amp" => AgentId::Amp,
         "qwen" | "qwencode" => AgentId::Qwen,
         "droid" | "factory" => AgentId::Droid,
@@ -2247,7 +2248,8 @@ mod tests {
     fn agents_and_permissions_parse_by_their_common_names() {
         assert_eq!(parse_agent("OpenCode").unwrap(), AgentId::Opencode);
         assert_eq!(parse_agent("Claude Code").unwrap(), AgentId::Claude);
-        assert_eq!(parse_agent("cursor-agent").unwrap(), AgentId::Cursor);
+        assert_eq!(parse_agent("Grok Build").unwrap(), AgentId::Grok);
+        assert_eq!(parse_agent("cursor-agent").unwrap(), AgentId::Grok);
         assert!(parse_agent("nope").is_err());
         assert_eq!(
             parse_permission("auto").unwrap(),

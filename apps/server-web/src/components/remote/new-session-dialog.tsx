@@ -24,6 +24,8 @@ const BINARY: Record<string, string> = {
     opencode: 'opencode',
     gemini: 'gemini',
     copilot: 'copilot',
+    grok: 'grok',
+    // A computer on a Termlab from before the Cursor CLI became Grok Build.
     cursor: 'cursor-agent',
     amp: 'amp',
     qwen: 'qwen',

@@ -69,12 +69,11 @@ export function AgentLogo({ agent, size = 14 }: { agent: AgentId; size?: number 
                     <rect x="13.1" y="9.6" width="5.6" height="5.4" rx="2.2" fill="#22262E" />
                 </svg>
             );
-        case 'cursor':
+        case 'grok':
             return (
-                <svg {...common}>
-                    <path fill="#8E8E93" d="M12 2l9 5-9 5-9-5z" />
-                    <path fill="#C7C7CC" d="M3 7l9 5v10l-9-5z" />
-                    <path fill="#EDEDED" d="M21 7l-9 5v10l9-5z" />
+                <svg {...common} fill="none" stroke="#F2F2F2" strokeWidth="2.2" strokeLinecap="round">
+                    <circle cx="12" cy="12" r="7" />
+                    <path d="M4.5 19.5l15-15" />
                 </svg>
             );
         case 'qwen':

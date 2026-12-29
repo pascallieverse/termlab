@@ -10,7 +10,7 @@ export type AgentId =
     | 'opencode'
     | 'gemini'
     | 'copilot'
-    | 'cursor'
+    | 'grok'
     | 'amp'
     | 'qwen'
     | 'droid'
@@ -27,7 +27,7 @@ export const AGENTS: Record<AgentId, { name: string; short: string; bg: string; 
     opencode: { name: 'OpenCode', short: 'opencode', bg: '#2B2622', fg: '#F1ECEC' },
     gemini: { name: 'Gemini CLI', short: 'gemini', bg: '#15233D', fg: '#8AB4F8' },
     copilot: { name: 'Copilot CLI', short: 'copilot', bg: '#22262E', fg: '#E6EDF3' },
-    cursor: { name: 'Cursor CLI', short: 'cursor-agent', bg: '#26262A', fg: '#EDEDED' },
+    grok: { name: 'Grok Build', short: 'grok', bg: '#1F1F22', fg: '#F2F2F2' },
     amp: { name: 'Amp', short: 'amp', bg: '#3A1C17', fg: '#FF7A5C' },
     qwen: { name: 'Qwen Code', short: 'qwen', bg: '#211F44', fg: '#A9A3FF' },
     droid: { name: 'Droid', short: 'droid', bg: '#3A2113', fg: '#FF8E52' },
@@ -37,21 +37,25 @@ export const AGENTS: Record<AgentId, { name: string; short: string; bg: string; 
     shell: { name: 'Terminal', short: 'shell', bg: '#24272D', fg: '#C9CED6' },
 };
 
+/** Names an agent is also reported under: Antigravity's command, and Grok Build's id while it
+ *  was the Cursor CLI (a computer on an older Termlab still sends it). */
+const OTHER_NAMES: Record<string, AgentId> = { agy: 'antigravity', cursor: 'grok' };
+
 /** The agent the server reported, as one of the known ones (unknown agents show as a terminal). */
 export function agentId(agent: string): AgentId {
-    if (agent === 'agy') {
-        return 'antigravity';
+    if (agent in OTHER_NAMES) {
+        return OTHER_NAMES[agent];
     }
 
     return agent in AGENTS ? (agent as AgentId) : 'shell';
 }
 
 export function agentName(agent: string): string {
-    return agent in AGENTS || agent === 'agy' ? AGENTS[agentId(agent)].name : agent;
+    return agent in AGENTS || agent in OTHER_NAMES ? AGENTS[agentId(agent)].name : agent;
 }
 
 export function agentShort(agent: string): string {
-    return agent in AGENTS || agent === 'agy' ? AGENTS[agentId(agent)].short : agent;
+    return agent in AGENTS || agent in OTHER_NAMES ? AGENTS[agentId(agent)].short : agent;
 }
 
 /** Status is always a coloured dot plus a text label (the desktop's STATUS). */

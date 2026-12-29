@@ -54,12 +54,14 @@ impl FromStr for SessionId {
 
 pub type FolderId = i64;
 
+/// `Variant => "text"`; `Variant => "text" | "old"` also reads a name the value had before
+/// (in stored sessions, and from peers that still send it). It is always written as `text`.
 macro_rules! string_enum {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal $(| $old:literal)*),+ $(,)? }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum $name {
-            $(#[serde(rename = $text)] $variant),+
+            $(#[serde(rename = $text $(, alias = $old)*)] $variant),+
         }
 
         impl $name {
@@ -80,7 +82,7 @@ macro_rules! string_enum {
             type Err = CoreError;
             fn from_str(s: &str) -> Result<Self, Self::Err> {
                 match s {
-                    $($text => Ok($name::$variant),)+
+                    $($text $(| $old)* => Ok($name::$variant),)+
                     other => Err(CoreError::InvalidInput(format!(
                         concat!("unknown ", stringify!($name), ": {}"), other
                     ))),
@@ -100,7 +102,8 @@ string_enum!(
         Opencode => "opencode",
         Gemini => "gemini",
         Copilot => "copilot",
-        Cursor => "cursor",
+        // Cursor's CLI until it became Grok Build (December 2026).
+        Grok => "grok" | "cursor",
         Amp => "amp",
         Qwen => "qwen",
         Droid => "droid",
@@ -121,7 +124,7 @@ impl AgentId {
             AgentId::Opencode => "OpenCode",
             AgentId::Gemini => "Gemini CLI",
             AgentId::Copilot => "Copilot CLI",
-            AgentId::Cursor => "Cursor CLI",
+            AgentId::Grok => "Grok Build",
             AgentId::Amp => "Amp",
             AgentId::Qwen => "Qwen Code",
             AgentId::Droid => "Droid",
@@ -427,6 +430,13 @@ mod tests {
             assert_eq!(s.as_str().parse::<SessionStatus>().unwrap(), *s);
         }
         assert!("nope".parse::<AgentId>().is_err());
+        // Sessions stored while Grok Build was the Cursor CLI still load, and are written anew.
+        assert_eq!("cursor".parse::<AgentId>().unwrap(), AgentId::Grok);
+        assert_eq!(
+            serde_json::from_str::<AgentId>("\"cursor\"").unwrap(),
+            AgentId::Grok
+        );
+        assert_eq!(serde_json::to_string(&AgentId::Grok).unwrap(), "\"grok\"");
         assert_eq!(
             serde_json::to_string(&SessionStatus::NeedsYou).unwrap(),
             "\"needs_you\""

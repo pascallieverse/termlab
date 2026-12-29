@@ -12,8 +12,8 @@
 //!
 //! Several agents can read the same file (Gemini CLI and Antigravity both read
 //! `~/.gemini/GEMINI.md`), so files, not agents, are the unit: each is written once and lists
-//! the agents that read it. Agents with no user-level instructions file (Aider, Cursor CLI)
-//! aren't covered.
+//! the agents that read it. Agents with no user-level instructions file (Aider) aren't
+//! covered.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -200,9 +200,14 @@ pub fn agent_file(agent: AgentId, env: &UserEnv) -> Option<PathBuf> {
                 .or_else(|| Some(xdg_config(env)?.join("crush")))?
                 .join("CRUSH.md"),
         ),
-        // Cursor's CLI takes rules from the account (set in the Cursor app) and Aider has no
-        // instructions file, only files listed in its own config.
-        AgentId::Cursor | AgentId::Aider | AgentId::Shell => None,
+        // Its global rules: `AGENTS.md` in `$GROK_HOME`, `~/.grok` unless set.
+        AgentId::Grok => Some(
+            var_dir(env, "GROK_HOME")
+                .or_else(|| h.map(|h| h.join(".grok")))?
+                .join("AGENTS.md"),
+        ),
+        // Aider has no instructions file, only files listed in its own config.
+        AgentId::Aider | AgentId::Shell => None,
     }
 }
 
@@ -221,7 +226,7 @@ const ORDER: &[AgentId] = &[
     AgentId::Goose,
     AgentId::Vibe,
     AgentId::Crush,
-    AgentId::Cursor,
+    AgentId::Grok,
     AgentId::Aider,
 ];
 
@@ -633,6 +638,8 @@ mod tests {
         let claude = t.iter().find(|t| t.id == "claude").unwrap();
         assert_eq!(claude.agents, vec![AgentId::Claude, AgentId::Opencode]);
         assert!(!t.iter().any(|t| t.agents.contains(&AgentId::Aider)));
+        let grok = t.iter().find(|t| t.id == "grok").unwrap();
+        assert_eq!(grok.path, home.path().join(".grok/AGENTS.md"));
         // With its own file, OpenCode is a target of its own.
         let own = home.path().join(".config/opencode/AGENTS.md");
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();

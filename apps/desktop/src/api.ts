@@ -11,7 +11,7 @@ export type AgentId =
   | "opencode"
   | "gemini"
   | "copilot"
-  | "cursor"
+  | "grok"
   | "amp"
   | "qwen"
   | "droid"

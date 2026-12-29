@@ -3,7 +3,7 @@ import type { AgentId } from "./api";
 
 // Small marks for each agent's maker, drawn here as simplified shapes in the spirit of each
 // brand's logo (Claude's burst, OpenAI's knot, Mistral's pixel M, Google's Gemini spark,
-// OpenCode's block O, Copilot's goggles, Cursor's cube, Qwen's hexagon). Agents without a
+// OpenCode's block O, Copilot's goggles, Grok's slashed ring, Qwen's hexagon). Agents without a
 // simple mark get a robot (Droid), a heart (Crush) or their initials.
 // A plain terminal gets a prompt.
 // They identify whose agent a session runs; they are not the official artwork.
@@ -83,12 +83,11 @@ export function AgentLogo({ agent, size = 14 }: { agent: AgentId; size?: number 
           <rect x="13.1" y="9.6" width="5.6" height="5.4" rx="2.2" fill="#22262E" />
         </svg>
       );
-    case "cursor":
+    case "grok":
       return (
-        <svg {...common}>
-          <path fill="#8E8E93" d="M12 2l9 5-9 5-9-5z" />
-          <path fill="#C7C7CC" d="M3 7l9 5v10l-9-5z" />
-          <path fill="#EDEDED" d="M21 7l-9 5v10l9-5z" />
+        <svg {...common} fill="none" stroke="#F2F2F2" strokeWidth="2.2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="7" />
+          <path d="M4.5 19.5l15-15" />
         </svg>
       );
     case "qwen":

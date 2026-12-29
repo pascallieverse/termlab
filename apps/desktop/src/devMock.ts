@@ -29,6 +29,7 @@ const INSTRUCTION_FILES: [string, string, string[]][] = [
   ["goose", "/Users/demo/.config/goose/.goosehints", ["goose"]],
   ["vibe", "/Users/demo/.vibe/AGENTS.md", ["vibe"]],
   ["crush", "/Users/demo/.config/crush/CRUSH.md", ["crush"]],
+  ["grok", "/Users/demo/.grok/AGENTS.md", ["grok"]],
 ];
 
 const notes = new Map<string, { text: string; updatedAt: number | null }>([

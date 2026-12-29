@@ -95,7 +95,8 @@ pub fn event(app: &AppRef, event: &str, session: &Value) {
                 "opencode" => "OpenCode",
                 "gemini" => "Gemini CLI",
                 "copilot" => "Copilot CLI",
-                "cursor" => "Cursor CLI",
+                // "cursor": from a Termlab older than the Cursor CLI's change to Grok Build
+                "grok" | "cursor" => "Grok Build",
                 "amp" => "Amp",
                 "qwen" => "Qwen Code",
                 "droid" => "Droid",

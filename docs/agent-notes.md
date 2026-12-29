@@ -14,7 +14,7 @@ build prompt was out of date.
 | OpenCode (`opencode`) | 1.3.3 | yes | partly (2026-11-30): launch, `--prompt`, session id from its database; no model answered (free quota used up), so no permission prompt yet |
 | Gemini CLI (`gemini`) | 0.68.0 | yes | no: flags from `--help`, session files read from disk (2026-11-30) |
 | Copilot CLI (`copilot`) | 1.0.117 | no | no: flags from `--help` of the npm package |
-| Cursor CLI (`cursor-agent`) | 2026.11.22 | no | no: flags from the release build's help |
+| Grok Build (`grok`) | 2.0.31 | no | no: flags from its documentation (docs.grok.com/build, 2026-12-29) |
 | Amp (`amp`) | 2026-11-30 | no | no: flags from `--help` |
 | Qwen Code (`qwen`) | 0.29.1 | no | no: flags from `--help` |
 | Droid (`droid`) | 1.23.0 | no | no: flags from `--help` |
@@ -373,7 +373,7 @@ CRLF files stay CRLF. Files of agents that aren't installed are never created, o
 | Goose | `~/.config/goose/.goosehints`; Windows `%APPDATA%\Block\goose\config\.goosehints` | `GOOSE_PATH_ROOT` (`<root>/config/`), `XDG_CONFIG_HOME` | source, 1.63.0 |
 | Mistral Vibe | `~/.vibe/AGENTS.md` | `VIBE_HOME` | installed, source |
 | Crush | `~/.config/crush/CRUSH.md` (default of `options.global_context_paths`) | `CRUSH_GLOBAL_CONFIG`, `XDG_CONFIG_HOME` | source (main) |
-| Cursor CLI | none: rules come from the Cursor account | | docs |
+| Grok Build | `~/.grok/AGENTS.md` (also reads the other rule file names there, `~/.grok/rules/*.md` and, unless turned off, `~/.claude/rules/` and `~/.cursor/rules/`) | `GROK_HOME` | docs, 2026-12-29 |
 | Aider | none: only files listed under `read:` in `~/.aider.conf.yml` | | source, 0.86.0 |
 
 Checked 2026-12-15. "installed" means the string was found in the binary or bundle on the
@@ -483,7 +483,7 @@ signed in) or, for Aider, its source. What doesn't fit Termlab's three presets:
 | Agent | Ask first | Auto-edit | Full auto | First message | Resume |
 |---|---|---|---|---|---|
 | Copilot CLI | default | `--allow-tool write` | `--allow-all` | `--interactive` | `--session-id` / `--resume=<id>` |
-| Cursor CLI | default | none (not offered) | `--force` | positional | not yet (chats are SQLite in `~/.cursor/chats/`) |
+| Grok Build | `--permission-mode default` | `--permission-mode acceptEdits` | `--always-approve` | positional | `--session-id` / `--resume <id>`; fork with `--fork-session` |
 | Amp | none: it never asks | none | default (the only one offered) | stdin only (none) | not yet (threads are on Amp's service) |
 | Qwen Code | `--approval-mode default` | `auto-edit` (hyphen) | `yolo` | `--prompt-interactive` | not yet |
 | Droid | default | `--auto low` | `--auto high` | positional | not yet; no interactive model flag |
@@ -494,7 +494,28 @@ signed in) or, for Aider, its source. What doesn't fit Termlab's three presets:
 Termlab refuses to start an agent with a preset it can't honour, or with a first message it
 would drop; the dialogs grey those out, and hand-offs skip agents without a first message.
 Crush runs one background server per folder, so two Crush sessions in one folder share a
-workspace. Copilot, Cursor and Droid update themselves.
+workspace. Copilot, Grok Build and Droid update themselves.
+
+**Grok Build** took the place of the Cursor CLI (`cursor-agent`) on 2026-12-29, after Cursor
+was renamed: the "unified" build (version 2.x, `https://x.ai/cli/unified/install.sh`) is the
+Grok terminal interface on Cursor's agent harness. Its installer links `grok`, `agent` and
+`cursor-agent` to one program; Termlab runs `grok`. The agent's id went from `cursor` to
+`grok`; `cursor` is still read (stored sessions, older Termlabs on the other end of a
+server), and written back as `grok`.
+
+- Started bare, the terminal interface is in its **auto** mode (a classifier approves what it
+  finds safe), so Ask first has to name `--permission-mode default`.
+- `--session-id <uuid>` only makes a new session (it fails for an id in use), so Termlab
+  passes its own session id, as for Claude Code. With `--resume <id> --fork-session` it names
+  the copy.
+- The approval prompt lists `Always allow on all sessions` (highlighted first unless
+  `[ui] default_selected_permission` says otherwise: Enter on it turns on always-approve),
+  `Allow once`, an always-allow for the one command, and `Reject`. Not seen live yet.
+- Sessions are in `~/.grok/sessions/<url-encoded folder>/<id>/` (`summary.json` with the
+  title and times, `updates.jsonl`). They aren't read yet: no Grok conversations in the Resume
+  tab, and no title or usage from its files.
+- It has hooks (`~/.grok/hooks/*.json`, Claude Code's events and its `.claude/settings.json`
+  files), but none that can be given for one run, so status comes from the screen.
 
 ## Installing agents from Settings
 
@@ -521,7 +542,7 @@ was installed, traced from its path (`install::Origin`):
 | Homebrew (`Cellar/`, `Caskroom/`) | `brew upgrade [--cask] <name>` | `brew uninstall [--cask] <name>` |
 | uv (`…uv…/tools/<name>/`) | `uv tool upgrade <name>` | `uv tool uninstall <name>` |
 | pipx (`…pipx…/venvs/<name>/`) | `pipx upgrade <name>` | `pipx uninstall <name>` |
-| A file in the home folder (vendor script) | the agent's own updater (`claude update`, `opencode upgrade`, `goose update`, `agy update`, `amp update`, `cursor-agent update`), else the install command again | `rm` the file (and the file a link points to); a link into `~/.local/share/<binary>/` removes that folder (Claude Code's `versions`) |
+| A file in the home folder (vendor script) | the agent's own updater (`claude update`, `opencode upgrade`, `goose update`, `agy update`, `amp update`, `grok update`), else the install command again | `rm` the file (and the file a link points to); a link into `~/.local/share/<binary>/` removes that folder (Claude Code's `versions`) |
 | Anything else (outside home) | not offered | not offered |
 
 The prefix matters: a machine can have several npm prefixes (Flock's, `~/.local`), and plain
@@ -532,8 +553,8 @@ couldn't be resumed), and never touches the agent's settings or history.
 opens, at most every six hours (Check again forces it), with `curl` (8 s limit) and only the
 package name sent: npm's registry (`/latest`; also for Claude Code, whose native builds share
 the npm version), PyPI (Vibe, Aider) or GitHub releases (Goose). A Homebrew copy is compared
-with `brew info` instead, since npm can be ahead of the formula. Cursor CLI and Antigravity
-publish nowhere Termlab can ask: no "Update to …" for them, but Update in their panel runs
+with `brew info` instead, since npm can be ahead of the formula. Grok Build and Antigravity
+publish nowhere Termlab asks: no "Update to …" for them, but Update in their panel runs
 their updater. If an update succeeds and the version is still behind (an updater on a slower
 channel than the registry), that version isn't offered again.
 

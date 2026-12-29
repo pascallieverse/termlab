@@ -9,10 +9,10 @@ mod claude;
 mod codex;
 mod copilot;
 mod crush;
-mod cursor;
 mod droid;
 mod gemini;
 mod goose;
+mod grok;
 mod opencode;
 mod qwen;
 mod shell;
@@ -42,10 +42,10 @@ pub use codex::{
 };
 pub use copilot::CopilotAdapter;
 pub use crush::CrushAdapter;
-pub use cursor::CursorAdapter;
 pub use droid::DroidAdapter;
 pub use gemini::GeminiAdapter;
 pub use goose::GooseAdapter;
+pub use grok::GrokAdapter;
 pub use opencode::OpencodeAdapter;
 pub use qwen::QwenAdapter;
 pub use shell::ShellAdapter;
@@ -530,7 +530,7 @@ pub fn all_adapters() -> Vec<Box<dyn AgentAdapter>> {
         Box::new(OpencodeAdapter),
         Box::new(GeminiAdapter),
         Box::new(CopilotAdapter),
-        Box::new(CursorAdapter),
+        Box::new(GrokAdapter),
         Box::new(AmpAdapter),
         Box::new(QwenAdapter),
         Box::new(DroidAdapter),

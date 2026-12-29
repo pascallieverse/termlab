@@ -47,7 +47,7 @@ Supported agents:
 | [OpenCode](https://opencode.ai) | `opencode` | ✓ | ✓ | |
 | [Gemini CLI](https://geminicli.com) | `gemini` | ✓ | | |
 | [Copilot CLI](https://github.com/features/copilot/cli) | `copilot` | ✓ | | |
-| [Cursor CLI](https://cursor.com/cli) | `cursor-agent` | | | |
+| [Grok Build](https://docs.grok.com/build/overview) | `grok` | ✓ | ✓ | |
 | [Amp](https://ampcode.com) | `amp` | | | |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | `qwen` | | | |
 | [Droid](https://factory.ai) | `droid` | | | |
@@ -61,7 +61,7 @@ that runs the vendor's own installer, and offers **Update** (when a newer versio
 **Uninstall** for installed ones, the way each was installed (npm, Homebrew, uv, or the
 vendor's own updater). Some agents can't run every way: Amp never asks before
 running tools (Full auto only), Aider always asks before shell commands (Auto-edit only), and
-Cursor and Crush have no Auto-edit. Those choices are greyed out for them.
+Crush has no Auto-edit. Those choices are greyed out for them.
 
 ## Features
 

@@ -10,7 +10,7 @@ export const AGENTS: Record<AgentId, { name: string; mono: string; bg: string; f
   opencode: { name: "OpenCode", mono: "OC", bg: "#2B2622", fg: "#F1ECEC" },
   gemini: { name: "Gemini CLI", mono: "GE", bg: "#15233D", fg: "#8AB4F8" },
   copilot: { name: "Copilot CLI", mono: "CP", bg: "#22262E", fg: "#E6EDF3" },
-  cursor: { name: "Cursor CLI", mono: "CU", bg: "#26262A", fg: "#EDEDED" },
+  grok: { name: "Grok Build", mono: "GK", bg: "#1F1F22", fg: "#F2F2F2" },
   amp: { name: "Amp", mono: "AM", bg: "#3A1C17", fg: "#FF7A5C" },
   qwen: { name: "Qwen Code", mono: "QW", bg: "#211F44", fg: "#A9A3FF" },
   droid: { name: "Droid", mono: "DR", bg: "#3A2113", fg: "#FF8E52" },
@@ -19,6 +19,9 @@ export const AGENTS: Record<AgentId, { name: string; mono: string; bg: string; f
   aider: { name: "Aider", mono: "AI", bg: "#14301F", fg: "#5EE08E" },
   shell: { name: "Terminal", mono: ">_", bg: "#24272D", fg: "#C9CED6" },
 };
+// Grok Build's id while it was the Cursor CLI. A background service from before the change (the
+// installed one, under a development build) still reports it, and must not break the lists.
+(AGENTS as Record<string, (typeof AGENTS)[AgentId]>).cursor = AGENTS.grok;
 
 export const AGENT_ORDER: AgentId[] = [
   "claude",
@@ -28,7 +31,7 @@ export const AGENT_ORDER: AgentId[] = [
   "opencode",
   "gemini",
   "copilot",
-  "cursor",
+  "grok",
   "amp",
   "qwen",
   "droid",

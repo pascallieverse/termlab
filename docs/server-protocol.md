@@ -36,7 +36,7 @@ type SessionView = {
   can_resume?: boolean | null;   //   takes rename, restart, fork and remove)
   can_fork?: boolean | null;
   title: string;
-  agent: string;            // claude | codex | vibe | antigravity | opencode | gemini | copilot | cursor | amp | qwen | droid | goose | crush | aider | shell
+  agent: string;            // claude | codex | vibe | antigravity | opencode | gemini | copilot | grok (cursor from an older Termlab) | amp | qwen | droid | goose | crush | aider | shell
   model: string | null;
   branch: string | null;
   status: SessionStatus;
