@@ -13,13 +13,23 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const [repo, releaseId, tag] = process.argv.slice(2);
-if (!repo || !releaseId || !tag) {
+const [repo, givenId, tag] = process.argv.slice(2);
+if (!repo || !tag) {
   console.error("usage: updater-links.mjs <owner/repo> <release id> <tag>");
   process.exit(2);
 }
 
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20 });
+
+// The id may be empty (the draft job didn't get one): find the release by its tag then. A
+// draft has no tag link of its own, so it is looked up in the list.
+const releaseId =
+  givenId ||
+  JSON.parse(gh("api", `repos/${repo}/releases?per_page=100`)).find((r) => r.tag_name === tag)?.id;
+if (!releaseId) {
+  console.error(`No release for ${tag}.`);
+  process.exit(1);
+}
 
 const assets = JSON.parse(gh("api", `repos/${repo}/releases/${releaseId}/assets?per_page=100`));
 const latest = assets.find((a) => a.name === "latest.json");
